@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers\Admin;
 
+use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -89,8 +90,33 @@ final class PatientController
             return Response::redirect('/admin/pacientes');
         }
 
-        Patient::create($data);
-        Session::flash('success', 'Paciente cadastrado com sucesso.');
+        // Duplicidade: e-mail normalizado igual ao de outro cadastro
+        // bloqueia (com link para o existente); telefone igual é só
+        // aviso, pois pode ser número compartilhado da família.
+        // Conferir e gravar na mesma transação (BEGIN IMMEDIATE no
+        // SQLite) para cadastros simultâneos não duplicarem.
+        $owned = Database::beginTransaction(true);
+        try {
+            $emailDuplicate = Patient::findDuplicateByEmail((string) ($data['email'] ?? ''));
+            if ($emailDuplicate !== null) {
+                $phoneDuplicate = Patient::findDuplicateByPhone((string) ($data['phone'] ?? ''));
+                Database::rollBackTransaction($owned);
+                Session::flash('error', self::emailDuplicateMessage($emailDuplicate, $phoneDuplicate, false));
+                Session::flash('error_link', '/admin/pacientes/' . (int) $emailDuplicate['id']);
+                return Response::redirect('/admin/pacientes');
+            }
+            $phoneDuplicate = Patient::findDuplicateByPhone((string) ($data['phone'] ?? ''));
+            Patient::create($data);
+            Database::commitTransaction($owned);
+        } catch (\Throwable $e) {
+            Database::rollBackTransaction($owned);
+            throw $e;
+        }
+
+        Session::flash('success', 'Paciente cadastrado com sucesso.' . self::phoneDuplicateWarning($phoneDuplicate));
+        if ($phoneDuplicate !== null) {
+            Session::flash('success_link', '/admin/pacientes/' . (int) $phoneDuplicate['id']);
+        }
         return Response::redirect('/admin/pacientes');
     }
 
@@ -115,9 +141,57 @@ final class PatientController
             return Response::redirect('/admin/pacientes');
         }
 
-        Patient::update($id, $data);
-        Session::flash('success', 'Dados do paciente atualizados.');
+        // Mesma regra do cadastro, excluindo o próprio paciente: e-mail
+        // de outro cadastro bloqueia a edição; telefone repetido avisa.
+        $owned = Database::beginTransaction(true);
+        try {
+            $emailDuplicate = Patient::findDuplicateByEmail((string) ($data['email'] ?? ''), $id);
+            if ($emailDuplicate !== null) {
+                $phoneDuplicate = Patient::findDuplicateByPhone((string) ($data['phone'] ?? ''), $id);
+                Database::rollBackTransaction($owned);
+                Session::flash('error', self::emailDuplicateMessage($emailDuplicate, $phoneDuplicate, true));
+                Session::flash('error_link', '/admin/pacientes/' . (int) $emailDuplicate['id']);
+                return Response::redirect('/admin/pacientes');
+            }
+            $phoneDuplicate = Patient::findDuplicateByPhone((string) ($data['phone'] ?? ''), $id);
+            Patient::update($id, $data);
+            Database::commitTransaction($owned);
+        } catch (\Throwable $e) {
+            Database::rollBackTransaction($owned);
+            throw $e;
+        }
+
+        Session::flash('success', 'Dados do paciente atualizados.' . self::phoneDuplicateWarning($phoneDuplicate));
+        if ($phoneDuplicate !== null) {
+            Session::flash('success_link', '/admin/pacientes/' . (int) $phoneDuplicate['id']);
+        }
         return Response::redirect('/admin/pacientes');
+    }
+
+    /** Mensagem clara de e-mail duplicado, nomeando o cadastro existente. */
+    private static function emailDuplicateMessage(array $emailDuplicate, ?array $phoneDuplicate, bool $isUpdate): string
+    {
+        $message = ($isUpdate
+            ? 'Não foi possível salvar: este e-mail já pertence a outro paciente: '
+            : 'Já existe um paciente cadastrado com este e-mail: ')
+            . $emailDuplicate['name'] . ' (cadastro #' . (int) $emailDuplicate['id'] . '). '
+            . 'Nada foi duplicado — abra o cadastro existente para conferir ou editar.';
+        if ($phoneDuplicate !== null && (int) $phoneDuplicate['id'] !== (int) $emailDuplicate['id']) {
+            $message .= ' O telefone informado também consta no cadastro de '
+                . $phoneDuplicate['name'] . ' (#' . (int) $phoneDuplicate['id'] . ').';
+        }
+        return $message;
+    }
+
+    /** Aviso (sem bloqueio) quando o telefone já consta em outro cadastro. */
+    private static function phoneDuplicateWarning(?array $phoneDuplicate): string
+    {
+        if ($phoneDuplicate === null) {
+            return '';
+        }
+        return ' Atenção: este telefone já consta no cadastro de '
+            . $phoneDuplicate['name'] . ' (#' . (int) $phoneDuplicate['id'] . ')'
+            . ' — se for a mesma pessoa, confira para não duplicar; se for familiar com número compartilhado, pode manter.';
     }
 
     public function destroy(Request $request, array $params): Response

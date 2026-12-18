@@ -6,7 +6,8 @@
     "require": {
         "php": ">=8.2",
         "ext-pdo": "*",
-        "ext-json": "*"
+        "ext-json": "*",
+        "ext-mbstring": "*"
     },
     "autoload": {
         "psr-4": {

@@ -141,7 +141,7 @@ $photoGrid = [
     <div class="proc-grid">
       <?php foreach (array_slice($featuredProcedures, 0, 6) as $i => $proc): ?>
       <article class="proc-card reveal">
-        <?php $procFile = $procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$i % count($procPhotos)]; [$pw, $ph] = $procDims[$procFile] ?? [1200, 800]; ?><div class="proc-card-img"><img src="<?= asset('img/' . $procFile) ?>" alt="Imagem ilustrativa de <?= e(mb_strtolower($proc['name'])) ?>" width="<?= $pw ?>" height="<?= $ph ?>" loading="lazy" decoding="async"></div>
+        <?php $procFile = $procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$i % count($procPhotos)]; [$pw, $ph] = $procDims[$procFile] ?? [1200, 800]; ?><div class="proc-card-img"><img src="<?= asset('img/' . $procFile) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="<?= $pw ?>" height="<?= $ph ?>" loading="lazy" decoding="async"></div>
         <div class="proc-card-body">
           <span class="eyebrow"><?= e($proc['category_name'] ?? 'Protocolo Smile') ?></span>
           <h3><?= e($proc['name']) ?></h3>
@@ -166,7 +166,7 @@ $photoGrid = [
         <div class="cascade-img"><img src="<?= asset('img/' . $file) ?>" alt="<?= e($alt) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
         <div class="cascade-body">
           <h3><?= e($label) ?></h3>
-          <a href="<?= url('/agendamento?procedimento=' . $procId) ?>" aria-label="Agendar <?= e(mb_strtolower($label)) ?>">Agendar →</a>
+          <a href="<?= url('/agendamento?procedimento=' . $procId) ?>" aria-label="Agendar <?= e(str_lower($label)) ?>">Agendar →</a>
         </div>
       </article>
       <?php endforeach; ?>

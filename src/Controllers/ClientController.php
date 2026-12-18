@@ -11,6 +11,7 @@ use App\Core\Session;
 use App\Core\View;
 use App\Services\ClientAreaService;
 use App\Services\ClientPortalService;
+use App\Services\RateLimitService;
 
 /**
  * Área do cliente "Minha Consulta" — sessão própria, separada do admin.
@@ -20,7 +21,9 @@ final class ClientController
 {
     private const SESSION_KEY = 'client_request_id';
     private const EXPIRES_KEY = 'client_expires_at';
-    private const ATTEMPTS_KEY = 'client_login_attempts';
+    // Rate limit do login: persistente no servidor (RateLimitService),
+    // por IP e pelo identificador da solicitação (código normalizado,
+    // gravado só como hash). Trocar de sessão/navegador não zera.
     private const MAX_ATTEMPTS = 5;
     private const WINDOW_SECONDS = 600;
 
@@ -65,7 +68,11 @@ final class ClientController
             return Response::redirect('/minha-consulta');
         }
         try {
-            ClientAreaService::restoreDemo($requestId);
+            $restored = ClientAreaService::restoreDemo($requestId);
+            if (is_array($restored) && empty($restored['ok'])) {
+                Session::flash('error', $restored['error'] ?? 'Não foi possível restaurar a consulta demonstrativa. Tente novamente.');
+                return Response::redirect('/minha-consulta');
+            }
         } catch (\Throwable) {
             Session::flash('error', 'Não foi possível restaurar a consulta demonstrativa. Tente novamente.');
             return Response::redirect('/minha-consulta');
@@ -76,37 +83,67 @@ final class ClientController
         }
         Session::set(self::SESSION_KEY, $requestId);
         Session::set(self::EXPIRES_KEY, time() + 2 * 3600);
-        unset($_SESSION[self::ATTEMPTS_KEY]);
         Session::flash('success', 'Demonstração aberta para avaliação: consulta fictícia, sem código e sem senha.');
         return Response::redirect('/minha-consulta');
     }
 
     public function login(Request $request): Response
     {
-        if ($this->tooManyAttempts()) {
+        $code = (string) $request->input('tracking_code', '');
+        $contact = (string) $request->input('contact', '');
+        $buckets = self::loginRateLimitBuckets($code);
+
+        // Consome a tentativa antes de conferir as credenciais, de forma
+        // atômica e persistente: no máximo MAX_ATTEMPTS por janela, por
+        // IP e por código — nem sessão nova nem IP rotativo furam os dois.
+        if (!RateLimitService::consume($buckets)) {
+            // Erro genérico: não revela se o código existe.
             Session::flash('error', 'Muitas tentativas. Aguarde alguns minutos e tente novamente, ou fale com a clínica.');
             return Response::redirect('/minha-consulta');
         }
 
-        $code = (string) $request->input('tracking_code', '');
-        $contact = (string) $request->input('contact', '');
         $requestId = ClientPortalService::authenticate($code, $contact);
 
         if ($requestId === null) {
-            $this->registerAttempt();
             // Erro genérico: não revela se o código existe.
             Session::flash('error', 'Código ou telefone/e-mail não conferem. Confira os dados da sua solicitação e tente novamente.');
             return Response::redirect('/minha-consulta');
         }
 
+        // Sucesso zera as janelas deste IP/código.
+        RateLimitService::reset($buckets);
         Session::start();
         if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
         Session::set(self::SESSION_KEY, $requestId);
         Session::set(self::EXPIRES_KEY, time() + 2 * 3600);
-        unset($_SESSION[self::ATTEMPTS_KEY]);
         return Response::redirect('/minha-consulta');
+    }
+
+    /**
+     * Janelas do login: IP da requisição e identificador da solicitação
+     * (código normalizado). Os identificadores só são gravados como
+     * hash SHA-256 pela RateLimitService, nunca em texto.
+     *
+     * @return array<int, array{scope:string, identifier:string, max:int, windowSeconds:int}>
+     */
+    private static function loginRateLimitBuckets(string $code): array
+    {
+        return [
+            [
+                'scope' => 'client_login_ip',
+                'identifier' => trim((string) ($_SERVER['REMOTE_ADDR'] ?? '')),
+                'max' => self::MAX_ATTEMPTS,
+                'windowSeconds' => self::WINDOW_SECONDS,
+            ],
+            [
+                'scope' => 'client_login_code',
+                'identifier' => ClientPortalService::normalizeCode($code),
+                'max' => self::MAX_ATTEMPTS,
+                'windowSeconds' => self::WINDOW_SECONDS,
+            ],
+        ];
     }
 
     public function logout(Request $request): Response
@@ -386,26 +423,4 @@ final class ClientController
         return ClientPortalService::details((int) $id);
     }
 
-    private function tooManyAttempts(): bool
-    {
-        $attempts = $this->recentAttempts();
-        return count($attempts) >= self::MAX_ATTEMPTS;
-    }
-
-    private function registerAttempt(): void
-    {
-        $attempts = $this->recentAttempts();
-        $attempts[] = time();
-        Session::set(self::ATTEMPTS_KEY, $attempts);
-    }
-
-    private function recentAttempts(): array
-    {
-        $attempts = Session::get(self::ATTEMPTS_KEY, []);
-        if (!is_array($attempts)) {
-            return [];
-        }
-        $cutoff = time() - self::WINDOW_SECONDS;
-        return array_values(array_filter($attempts, fn ($t) => is_int($t) && $t >= $cutoff));
-    }
 }

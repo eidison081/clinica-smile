@@ -597,6 +597,83 @@ $ov=\App\Services\DashboardService::overview('2099-01-01','2099-01-31');
 assertTrue(array_key_exists('attendance_rate',$ov),'A25. Indicadores calculados (comparecimento null/sem dados quando vazio)');
 
 
+// ===== Última rodada (B1-B20) =====
+$SS = \App\Services\ScheduleService::class;
+$monB = (new DateTimeImmutable('next monday +14 days'))->format('Y-m-d');
+$mkB = fn(string $time) => $SS::createAppointment(['patient_id'=>3,'professional_id'=>5,'procedure_id'=>2,'appointment_date'=>$monB,'start_time'=>$time]);
+// B2 reativação horário livre; B1 ocupado
+$aB = $mkB('09:00'); $SS::transitionAppointmentStatus($aB['id'],'cancelled');
+assertTrue($SS::reactivateAppointment($aB['id'])['ok'],'B2. Reativação de cancelada em horário livre');
+$bB = $mkB('10:00'); $SS::transitionAppointmentStatus($bB['id'],'cancelled');
+$cB = $mkB('10:00');
+$rB = $SS::reactivateAppointment($bB['id']);
+assertTrue(!$rB['ok'] && Appointment::find($bB['id'])['status']==='cancelled','B1. Reativação de cancelada em horário ocupado recusada');
+// B3 bloqueio sobre consulta; B4 livre; exclusão inexistente
+assertTrue(!$SS::createBlock(['professional_id'=>5,'block_date'=>$monB,'start_time'=>'09:00','end_time'=>'10:00','reason'=>'teste'])['ok'],'B3. Bloqueio sobre consulta existente recusado');
+$blkB = $SS::createBlock(['professional_id'=>5,'block_date'=>$monB,'start_time'=>'16:00','end_time'=>'17:00','reason'=>'teste']);
+assertTrue($blkB['ok'] && $SS::deleteBlock($blkB['id'])['ok'] && !$SS::deleteBlock($blkB['id'])['ok'],'B4. Bloqueio em horário livre; excluir inexistente não é sucesso');
+// B5/B6 reagendar concluída/cancelada
+$dB = $mkB('11:00'); $SS::transitionAppointmentStatus($dB['id'],'completed');
+assertTrue(!$SS::rescheduleAppointment($dB['id'],$monB,'15:00')['ok'],'B5. Reagendamento de concluída recusado');
+assertTrue(!$SS::rescheduleAppointment($bB['id'],$monB,'15:00')['ok'],'B6. Reagendamento de cancelada recusado');
+// B7 dia que profissional não atende (Beatriz seg-sáb; domingo)
+$sunB = (new DateTimeImmutable('next sunday'))->format('Y-m-d');
+assertTrue(!$SS::rescheduleAppointment($aB['id'],$sunB,'09:00')['ok'],'B7. Reagendamento em dia sem atendimento recusado');
+// B8/B9 reset demo vaga real futura (após 09h / dia não útil: vaga nunca passada nem domingo p/ spec demo)
+$restB = \App\Services\ClientAreaService::restoreDemo((int)$demoId);
+$nowB = $SS::now();
+$slotB = $restB['ok'] ? new DateTimeImmutable($restB['date'].' '.$restB['time'], $SS::timezone()) : null;
+assertTrue($restB['ok'] && $slotB > $nowB,'B8/B9. Reset da demonstração usa vaga real futura (não 09h fixo/passado)');
+// B10 próximos sem passados
+$ovB = \App\Services\DashboardService::overview($nowB->format('Y-m-01'), $nowB->format('Y-m-t'));
+$pastB = false;
+foreach ($ovB['upcoming_appointments'] as $u) { if ($u['appointment_date'] < $nowB->format('Y-m-d') || ($u['appointment_date']===$nowB->format('Y-m-d') && substr($u['start_time'],0,5) <= $nowB->format('H:i'))) $pastB = true; }
+assertTrue(!$pastB,'B10. Próximas consultas sem horários já passados');
+// B11 mbstring helpers/declarada
+$composerB = json_decode(file_get_contents(BASE_PATH.'/composer.json'), true);
+assertTrue(isset($composerB['require']['ext-mbstring']) && str_lower('AÇÃO')==='ação' && str_upper('ação')==='AÇÃO' && str_sub('Clínica',0,4)==='Clín','B11. ext-mbstring declarada e helpers com fallback');
+// B12 rate limit concorrente SQLite: 12 processos, limite IP 5
+$workerB = tempnam(sys_get_temp_dir(),'bworker').'.php';
+file_put_contents($workerB, '<?php define("BASE_PATH", '.var_export(BASE_PATH,true).'); require BASE_PATH."/src/bootstrap.php"; \App\Core\Database::connect(["driver"=>"sqlite","sqlite"=>["path"=>$argv[1]]]); $r=\App\Services\ContactMessageService::submit(["name"=>"Conc","email"=>"conc".$argv[2]."@exemplo.com","phone"=>"","message"=>"oi concorrente"],"203.0.113.77","test"); echo $r["ok"]?"OK":"NO";');
+$procsB = [];
+for ($i=0;$i<12;$i++) { $procsB[] = proc_open([PHP_BINARY,$workerB,$testDb,(string)$i],[['pipe','r'],['pipe','w'],['pipe','w']],$pipesB); $pipesAllB[]=$pipesB; }
+$okB=0; foreach ($procsB as $idx=>$pr) { $outB=stream_get_contents($pipesAllB[$idx][1]); proc_close($pr); if (str_contains($outB,'OK')) $okB++; }
+@unlink($workerB);
+assertTrue($okB===5,'B12. Rate limit concorrente SQLite: exatamente 5 de 12 processos');
+// B13 MySQL: executado em script separado quando servidor disponível (ver README); aqui só valida SQL presente
+assertTrue(is_file(BASE_PATH.'/database/migrations/004_rate_limit_windows_mysql.sql'),'B13. Migration rate limit MySQL presente (execução registrada no README)');
+// B14 rate limit cliente após nova sessão (persistente por IP+código)
+$_SERVER['REMOTE_ADDR']='198.51.100.9';
+for ($i=0;$i<5;$i++) $router->dispatch(new Request('POST','/minha-consulta/entrar',[],['_token'=>Csrf::token(),'code'=>'SMILE-DEMO2026','contact'=>'errado@exemplo.com']));
+$_SESSION = []; // nova sessão: rate limit é persistente no servidor
+$loginB = $router->dispatch(new Request('POST','/minha-consulta/entrar',[],['_token'=>Csrf::token(),'code'=>'SMILE-DEMO2026','contact'=>'(11) 99812-3002']));
+assertTrue(!str_contains($loginB->body(),'Clara') && Session::get('client_request_id')===null,'B14. Rate limit Minha Consulta persiste após nova sessão');
+// B15 CSRF redirect sem externo
+$_SERVER['HTTP_HOST']='localhost'; $_SERVER['HTTP_REFERER']='https://evil.example/phish';
+$csrfB = $router->dispatch(new Request('POST','/admin/pacientes',[],['name'=>'x']));
+$locB = $csrfB->headers()['Location'] ?? '';
+assertTrue(!str_contains($locB,'evil.example'),'B15. Redirect CSRF sem destino externo');
+// B16 duplicidade pacientes CRUD (email bloqueia)
+$dupB = $router->dispatch(new Request('POST','/admin/pacientes',[],['_token'=>Csrf::token(),'name'=>'Dup','birth_date'=>'1990-01-01','phone'=>'(11) 90000-1111','email'=>'clara.bittencourt@exemplo.com']));
+assertTrue(Session::getFlash('error')!==null,'B16. Duplicidade de paciente por e-mail bloqueada no CRUD');
+// B17 FK tabelas auxiliares
+$fkB = $pdoT->query("SELECT COUNT(*) FROM pragma_foreign_key_list('client_treatment_steps') WHERE \"table\"='appointment_requests'")->fetchColumn();
+$orphanB=false; try { $pdoT->exec("INSERT INTO client_reviews (request_id,rating,comment,created_at) VALUES (999999,5,'x',datetime('now'))"); } catch (\Throwable) { $orphanB=true; }
+assertTrue((int)$fkB>=1 && $orphanB,'B17. FK tabelas auxiliares bloqueia órfão');
+// B18/B19 migrations concorrentes/recuperação: lock + idempotência (processos reais em banco novo)
+$migDbB = sys_get_temp_dir().'/smile_mig_'.uniqid().'.sqlite';
+$workerM = tempnam(sys_get_temp_dir(),'mworker').'.php';
+file_put_contents($workerM, '<?php define("BASE_PATH", '.var_export(BASE_PATH,true).'); require BASE_PATH."/src/bootstrap.php"; \App\Core\Database::connect(["driver"=>"sqlite","sqlite"=>["path"=>$argv[1]]]); \App\Core\Database::ensureInitialized(); echo "OK";');
+$procsM=[];$pipesAllM=[];
+for ($i=0;$i<4;$i++) { $procsM[]=proc_open([PHP_BINARY,$workerM,$migDbB],[['pipe','r'],['pipe','w'],['pipe','w']],$pp); $pipesAllM[]=$pp; }
+$okM=0; foreach ($procsM as $idx=>$pr) { $o=stream_get_contents($pipesAllM[$idx][1]); proc_close($pr); if (str_contains($o,'OK')) $okM++; }
+$pdoM = new PDO('sqlite:'.$migDbB); $migCountB=(int)$pdoM->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn(); $pdoM=null;
+@unlink($workerM); @unlink($migDbB); @unlink($migDbB.'-wal'); @unlink($migDbB.'-shm');
+assertTrue($okM===4 && $migCountB>=5,'B18/B19. Migrations concorrentes (4 processos) idempotentes, sem duplicar');
+// B20 fluxos existentes seguem (home/admin/demo)
+assertTrue($router->dispatch(new Request('GET','/',[]))->status()===200 && $router->dispatch(new Request('GET','/admin',[]))->status()===200,'B20. Fluxos existentes após correções');
+
+
 Database::resetConnection();
 @unlink($testDb);
 

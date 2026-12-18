@@ -94,12 +94,14 @@ foreach ($blocks as $b) {
                                     </form>
                                 <?php endif; ?>
                                 <?php if (in_array($ap['status'], ['pending', 'confirmed'], true)): ?>
+                                    <?php if ($ap['status'] === 'confirmed'): ?>
                                     <form method="POST" action="<?= url('/admin/agenda/agendamentos/' . (int) $ap['id'] . '/status') ?>">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="status" value="completed">
                                         <input type="hidden" name="redirect_to" value="<?= e($makeScheduleUrl([])) ?>">
                                         <button type="submit" class="btn btn-outline btn-sm">Concluir</button>
                                     </form>
+                                    <?php endif; ?>
                                     <button type="button" class="btn btn-ghost btn-sm"
                                         data-reschedule
                                         data-action="<?= url('/admin/agenda/agendamentos/' . (int) $ap['id'] . '/reagendar') ?>"
@@ -109,17 +111,28 @@ foreach ($blocks as $b) {
                                         data-label="<?= e($ap['patient_name'] . ' — ' . $ap['procedure_name']) ?>">
                                         Reagendar
                                     </button>
+                                    <?php if ($ap['status'] === 'confirmed'): ?>
                                     <form method="POST" action="<?= url('/admin/agenda/agendamentos/' . (int) $ap['id'] . '/status') ?>">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="status" value="no_show">
                                         <input type="hidden" name="redirect_to" value="<?= e($makeScheduleUrl([])) ?>">
                                         <button type="submit" class="btn btn-ghost btn-sm">Ausência</button>
                                     </form>
+                                    <?php endif; ?>
                                     <form method="POST" action="<?= url('/admin/agenda/agendamentos/' . (int) $ap['id'] . '/status') ?>" data-confirm="Cancelar este agendamento?">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="status" value="cancelled">
                                         <input type="hidden" name="redirect_to" value="<?= e($makeScheduleUrl([])) ?>">
                                         <button type="submit" class="btn btn-danger btn-sm">Cancelar</button>
+                                    </form>
+                                <?php endif; ?>
+                                <?php if (in_array($ap['status'], ['completed', 'cancelled', 'no_show'], true)): ?>
+                                    <form method="POST" action="<?= url('/admin/agenda/agendamentos/' . (int) $ap['id'] . '/status') ?>" data-confirm="Reativar este agendamento? A disponibilidade será revalidada.">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="status" value="confirmed">
+                                        <input type="hidden" name="reactivate" value="1">
+                                        <input type="hidden" name="redirect_to" value="<?= e($makeScheduleUrl([])) ?>">
+                                        <button type="submit" class="btn btn-outline btn-sm">Reativar</button>
                                     </form>
                                 <?php endif; ?>
                             </div>

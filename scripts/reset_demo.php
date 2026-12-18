@@ -54,7 +54,7 @@ if (!$confirmed) {
     }
 
     $confirmed = $answer !== null
-        && in_array(mb_strtoupper($answer), ['RESETAR', 'SIM', 'S', 'YES', 'Y'], true);
+        && in_array(str_upper($answer), ['RESETAR', 'SIM', 'S', 'YES', 'Y'], true);
 }
 
 if (!$confirmed) {

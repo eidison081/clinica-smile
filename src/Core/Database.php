@@ -14,6 +14,14 @@ final class Database
     private static string $driver = 'sqlite';
     /** Transação aberta via exec('BEGIN IMMEDIATE') no SQLite (o PDO não a enxerga). */
     private static bool $manualTransaction = false;
+    /** Caminho do arquivo SQLite / nome do banco MySQL (para o lock de inicialização). */
+    private static ?string $sqlitePath = null;
+    private static string $mysqlDatabase = '';
+    /** Lock de inicialização: profundidade (reentrante no mesmo processo) e handle do flock. */
+    private static int $initLockDepth = 0;
+    /** @var resource|null */
+    private static $initLockHandle = null;
+    private const INIT_LOCK_TIMEOUT_SECONDS = 15;
 
     public static function connect(?array $overrideConfig = null): PDO
     {
@@ -24,6 +32,8 @@ final class Database
         $config = $overrideConfig ?? require BASE_PATH . '/config/database.php';
         self::$driver = $config['driver'] ?? 'sqlite';
         self::$manualTransaction = false;
+        self::$sqlitePath = self::$driver === 'sqlite' ? (string) ($config['sqlite']['path'] ?? '') : null;
+        self::$mysqlDatabase = self::$driver === 'mysql' ? (string) ($config['mysql']['database'] ?? '') : '';
 
         try {
             if (self::$driver === 'sqlite') {
@@ -37,11 +47,25 @@ final class Database
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES => false,
                 ]);
-                $pdo->exec('PRAGMA foreign_keys = ON;');
-                $pdo->exec('PRAGMA journal_mode = WAL;');
-                // Espera curta em vez de falhar na hora se outro processo
-                // estiver com a trava de escrita (BEGIN IMMEDIATE).
+                // busy_timeout ANTES do WAL: processos simultâneos num
+                // banco novo disputam a troca de journal e, sem espera,
+                // falham com "database is locked" já na conexão.
                 $pdo->exec('PRAGMA busy_timeout = 5000;');
+                $pdo->exec('PRAGMA foreign_keys = ON;');
+                // journal_mode não respeita busy_timeout em toda versão:
+                // tenta de novo por até ~5s se outro processo estiver
+                // inicializando o mesmo banco novo.
+                for ($attempt = 0; ; $attempt++) {
+                    try {
+                        $pdo->exec('PRAGMA journal_mode = WAL;');
+                        break;
+                    } catch (PDOException $e) {
+                        if ($attempt >= 50 || !str_contains($e->getMessage(), 'locked')) {
+                            throw $e;
+                        }
+                        usleep(100000);
+                    }
+                }
             } elseif (self::$driver === 'mysql') {
                 $m = $config['mysql'];
                 $dsn = sprintf(
@@ -55,6 +79,9 @@ final class Database
                     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES => false,
+                    // Migrations executam vários comandos; sem buffer, um
+                    // SELECT anterior bloqueia o exec seguinte (erro 2014).
+                    PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => true,
                 ]);
             } else {
                 throw new RuntimeException('Driver de banco de dados não suportado: ' . self::$driver);
@@ -82,6 +109,14 @@ final class Database
     {
         self::$pdo = null;
         self::$manualTransaction = false;
+        self::$sqlitePath = null;
+        self::$mysqlDatabase = '';
+        self::$initLockDepth = 0;
+        if (is_resource(self::$initLockHandle)) {
+            flock(self::$initLockHandle, LOCK_UN);
+            fclose(self::$initLockHandle);
+        }
+        self::$initLockHandle = null;
     }
 
     // ------------------------------------------------------------------
@@ -166,16 +201,108 @@ final class Database
 
     public static function ensureInitialized(): void
     {
-        // Banco novo (sem o schema base) recebe migrations + seed; banco
-        // existente recebe apenas as migrations ainda pendentes.
-        $isNewDatabase = !self::tableExists('specialties');
+        // Inicialização inteira sob o lock (flock no SQLite, GET_LOCK no
+        // MySQL): dois processos subindo ao mesmo tempo não aplicam
+        // migrations nem semeiam em duplicidade — o segundo espera e
+        // encontra tudo pronto (idempotente).
+        $outermost = self::acquireInitLock();
+        try {
+            // Banco novo (sem o schema base) recebe migrations + seed;
+            // banco existente recebe apenas as migrations pendentes.
+            $isNewDatabase = !self::tableExists('specialties');
 
-        self::runMigrations();
+            self::runMigrations();
 
-        if ($isNewDatabase) {
-            self::runSeed();
+            if ($isNewDatabase) {
+                self::runSeed();
+            }
+            self::ensureUsersTable();
+        } finally {
+            self::releaseInitLock($outermost);
         }
-        self::ensureUsersTable();
+    }
+
+    /**
+     * Adquire o lock de inicialização/migrations. Reentrante no mesmo
+     * processo (ensureInitialized -> runMigrations): só a chamada mais
+     * externa trava/destrava de verdade.
+     *
+     * SQLite: flock exclusivo em arquivo ao lado do banco (espera até
+     * INIT_LOCK_TIMEOUT_SECONDS). Sem arquivo (:memory: ou diretório
+     * sem escrita), segue sem flock — as migrations SQLite ainda rodam
+     * em BEGIN IMMEDIATE, que trava a escrita no próprio banco.
+     * MySQL/MariaDB: GET_LOCK com o mesmo timeout, liberado no fim ou
+     * automaticamente se a conexão cair.
+     *
+     * @return bool true se esta chamada é a dona do lock
+     */
+    private static function acquireInitLock(): bool
+    {
+        if (self::$initLockDepth > 0) {
+            self::$initLockDepth++;
+            return false;
+        }
+        self::pdo();
+
+        if (self::$driver === 'mysql') {
+            $stmt = self::pdo()->prepare('SELECT GET_LOCK(?, ?)');
+            $stmt->execute([self::mysqlInitLockName(), self::INIT_LOCK_TIMEOUT_SECONDS]);
+            if ((int) $stmt->fetchColumn() !== 1) {
+                throw new RuntimeException(
+                    'Não foi possível obter o lock de inicialização do banco (GET_LOCK). Tente novamente.'
+                );
+            }
+        } elseif (self::$sqlitePath !== null && self::$sqlitePath !== '' && self::$sqlitePath !== ':memory:') {
+            $lockFile = dirname(self::$sqlitePath) . '/.' . basename(self::$sqlitePath) . '.migrations.lock';
+            $handle = @fopen($lockFile, 'c');
+            if ($handle !== false) {
+                $deadline = microtime(true) + self::INIT_LOCK_TIMEOUT_SECONDS;
+                while (!flock($handle, LOCK_EX | LOCK_NB)) {
+                    if (microtime(true) >= $deadline) {
+                        fclose($handle);
+                        throw new RuntimeException(
+                            'Não foi possível obter o lock de inicialização do banco (flock). Tente novamente.'
+                        );
+                    }
+                    usleep(50000);
+                }
+                self::$initLockHandle = $handle;
+            }
+        }
+
+        self::$initLockDepth = 1;
+        return true;
+    }
+
+    private static function releaseInitLock(bool $outermost): void
+    {
+        if (!$outermost) {
+            if (self::$initLockDepth > 0) {
+                self::$initLockDepth--;
+            }
+            return;
+        }
+        self::$initLockDepth = 0;
+        if (self::$driver === 'mysql' && self::$pdo !== null) {
+            try {
+                $stmt = self::$pdo->prepare('SELECT RELEASE_LOCK(?)');
+                $stmt->execute([self::mysqlInitLockName()]);
+                $stmt->fetchAll();
+                $stmt->closeCursor();
+            } catch (\Throwable) {
+                // Conexão caída já liberou o lock no servidor.
+            }
+        }
+        if (is_resource(self::$initLockHandle)) {
+            flock(self::$initLockHandle, LOCK_UN);
+            fclose(self::$initLockHandle);
+            self::$initLockHandle = null;
+        }
+    }
+
+    private static function mysqlInitLockName(): string
+    {
+        return 'clinica_smile_init_' . substr(hash('sha256', self::$mysqlDatabase), 0, 24);
     }
 
     private static function tableExists(string $table): bool
@@ -228,9 +355,14 @@ final class Database
     /** @return string[] versões já registradas em schema_migrations */
     public static function appliedMigrations(): array
     {
-        self::ensureSchemaMigrationsTable();
-        $rows = self::pdo()->query('SELECT version FROM schema_migrations ORDER BY version ASC')->fetchAll();
-        return array_map(static fn (array $row): string => (string) $row['version'], $rows);
+        $outermost = self::acquireInitLock();
+        try {
+            self::ensureSchemaMigrationsTable();
+            $rows = self::pdo()->query('SELECT version FROM schema_migrations ORDER BY version ASC')->fetchAll();
+            return array_map(static fn (array $row): string => (string) $row['version'], $rows);
+        } finally {
+            self::releaseInitLock($outermost);
+        }
     }
 
     /**
@@ -272,51 +404,130 @@ final class Database
 
     /**
      * Aplica, em ordem, somente as migrations ainda não registradas em
-     * schema_migrations (inclui a 002 em banco já existente) e registra
-     * cada uma após o sucesso. Os arquivos são idempotentes
-     * (CREATE TABLE IF NOT EXISTS / ALTER repetível / reconstrução
-     * preservando dados), então uma falha no meio pode ser refeita.
+     * schema_migrations (inclui as novas em banco já existente) e
+     * registra cada uma após o sucesso, tudo sob o lock de
+     * inicialização (flock/GET_LOCK): processos simultâneos não
+     * aplicam a mesma migration duas vezes.
+     *
+     * Recuperação de falha: migration que falha NÃO é registrada e é
+     * refeita na próxima inicialização. Para isso os arquivos são
+     * idempotentes (CREATE TABLE IF NOT EXISTS / ALTER condicional /
+     * reconstrução preservando dados). No SQLite, cada arquivo roda em
+     * transação (BEGIN IMMEDIATE): ou aplica inteiro e registra, ou
+     * desfaz tudo — reconstrução de tabela (003/005) nunca deixa a
+     * tabela removida. Arquivo SQLite que abre a própria transação
+     * (BEGIN no texto, para o PRAGMA foreign_keys valer antes dele) é
+     * executado como está e registrado logo após o COMMIT dele; se
+     * cair entre o COMMIT e o registro, a reexecução idempotente
+     * apenas confirma e registra. No MySQL o DDL faz commit implícito,
+     * então os arquivos usam guardas de information_schema.
      *
      * @return string[] versões aplicadas nesta chamada
      */
     public static function runMigrations(): array
     {
-        $pdo = self::pdo();
-        self::ensureSchemaMigrationsTable();
-        $applied = array_flip(self::appliedMigrations());
+        $outermost = self::acquireInitLock();
+        try {
+            $pdo = self::pdo();
+            self::ensureSchemaMigrationsTable();
+            $applied = array_flip(self::appliedMigrations());
 
-        $appliedNow = [];
-        foreach (self::migrationFiles() as $migration) {
-            if (isset($applied[$migration['version']])) {
-                continue;
-            }
-
-            $sql = file_get_contents($migration['file']);
-            if ($sql === false) {
-                throw new RuntimeException('Não foi possível ler a migration: ' . $migration['file']);
-            }
-
-            if (self::$driver === 'sqlite') {
-                // Executa o arquivo inteiro: migrations SQLite podem usar
-                // PRAGMA foreign_keys (ex.: reconstrução de tabela na 003),
-                // que seria ignorado dentro de uma transação do PDO.
-                $pdo->exec($sql);
-            } else {
-                // DDL no MySQL faz commit implícito; executa comando a comando.
-                $statements = array_filter(array_map('trim', preg_split('/;\s*\n/', $sql) ?: []));
-                foreach ($statements as $stmt) {
-                    if ($stmt !== '') {
-                        $pdo->exec($stmt);
-                    }
+            $appliedNow = [];
+            foreach (self::migrationFiles() as $migration) {
+                if (isset($applied[$migration['version']])) {
+                    continue;
                 }
+
+                $sql = file_get_contents($migration['file']);
+                if ($sql === false) {
+                    throw new RuntimeException('Não foi possível ler a migration: ' . $migration['file']);
+                }
+
+                if (self::$driver === 'sqlite') {
+                    self::runSqliteMigration($sql, $migration['version']);
+                } else {
+                    // DDL no MySQL faz commit implícito; executa comando a comando.
+                    $statements = array_filter(array_map('trim', preg_split('/;\s*\n/', $sql) ?: []));
+                    foreach ($statements as $stmt) {
+                        if ($stmt !== '') {
+                            // EXECUTE/SELECT devolvem resultado: consumir e
+                            // fechar o cursor, senão o próximo comando falha
+                            // com erro 2014 (queries não bufferizadas).
+                            $result = $pdo->query($stmt);
+                            if ($result !== false) {
+                                $result->fetchAll();
+                                $result->closeCursor();
+                            }
+                        }
+                    }
+                    $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')
+                        ->execute([$migration['version']]);
+                }
+
+                $appliedNow[] = $migration['version'];
             }
 
-            $record = $pdo->prepare('INSERT INTO schema_migrations (version) VALUES (?)');
-            $record->execute([$migration['version']]);
-            $appliedNow[] = $migration['version'];
+            return $appliedNow;
+        } finally {
+            self::releaseInitLock($outermost);
+        }
+    }
+
+    /**
+     * Executa uma migration SQLite e registra a versão.
+     *
+     * Arquivo sem BEGIN próprio: envolvido em BEGIN IMMEDIATE aqui, com
+     * o registro na mesma transação. Arquivo com BEGIN próprio
+     * (reconstruções 003/005, que precisam de PRAGMA foreign_keys
+     * antes da transação): executado como está; em falha, rollback da
+     * transação dele e foreign_keys religado, sem deixar tabela
+     * removida nem a versão registrada.
+     */
+    private static function runSqliteMigration(string $sql, string $version): void
+    {
+        $pdo = self::pdo();
+        // Convenção: BEGIN próprio no início da linha (comentários não contam).
+        $selfManaged = preg_match('/^BEGIN\b/im', $sql) === 1;
+
+        if (!$selfManaged) {
+            $pdo->exec('BEGIN IMMEDIATE');
+            self::$manualTransaction = true;
+            try {
+                $pdo->exec($sql);
+                $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)')
+                    ->execute([$version]);
+                $pdo->exec('COMMIT');
+                self::$manualTransaction = false;
+            } catch (\Throwable $e) {
+                self::rollBackSqliteQuietly();
+                throw $e;
+            }
+            return;
         }
 
-        return $appliedNow;
+        try {
+            $pdo->exec($sql);
+        } catch (\Throwable $e) {
+            self::rollBackSqliteQuietly();
+            try {
+                $pdo->exec('PRAGMA foreign_keys = ON;');
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
+        $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)')
+            ->execute([$version]);
+    }
+
+    /** Rollback da transação manual SQLite, se houver uma aberta. */
+    private static function rollBackSqliteQuietly(): void
+    {
+        try {
+            self::pdo()->exec('ROLLBACK');
+        } catch (\Throwable) {
+            // Sem transação aberta (ex.: falha antes do BEGIN): nada a desfazer.
+        }
+        self::$manualTransaction = false;
     }
 
     public static function runSeed(): void

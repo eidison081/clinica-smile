@@ -70,7 +70,9 @@ final class Router
                             return Response::json(['error' => 'Sessão expirada ou token CSRF inválido. Recarregue a página.'], 419);
                         }
                         Session::flash('error', 'Token de segurança inválido ou expirado. Tente enviar novamente.');
-                        $back = $_SERVER['HTTP_REFERER'] ?? '/';
+                        // Volta só para caminho interno/mesma origem:
+                        // referer externo nunca vira Location (open redirect).
+                        $back = Response::safeInternalPath($_SERVER['HTTP_REFERER'] ?? null, '/');
                         return Response::redirect($back);
                     }
                 }

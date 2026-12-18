@@ -81,6 +81,21 @@ final class Appointment
         return $stmt->fetchAll();
     }
 
+    /** Consultas que ocupam a agenda numa data (todos os profissionais). */
+    public static function activeOnDate(string $date): array
+    {
+        $stmt = Database::pdo()->prepare(
+            "SELECT a.id, a.professional_id, a.start_time, a.end_time, a.status,
+                    prof.name AS professional_name
+             FROM appointments a
+             INNER JOIN professionals prof ON prof.id = a.professional_id
+             WHERE a.appointment_date = ? AND a.status NOT IN ('cancelled', 'no_show')
+             ORDER BY a.start_time ASC"
+        );
+        $stmt->execute([$date]);
+        return $stmt->fetchAll();
+    }
+
     public static function create(array $data): int
     {
         $stmt = Database::pdo()->prepare(
@@ -103,30 +118,85 @@ final class Appointment
         return (int) Database::pdo()->lastInsertId();
     }
 
+    /**
+     * Reagenda somente agendamento ativo (pendente/confirmado): concluído,
+     * cancelado ou ausência nunca são reagendados por aqui. Retorna false
+     * se a linha não estiver ativa; repetir os mesmos valores conta como
+     * sucesso (MySQL devolve rowCount 0 sem mudança).
+     */
     public static function reschedule(int $id, string $date, string $startTime, string $endTime, int $durationMinutes, ?int $professionalId = null): bool
     {
         if ($professionalId !== null) {
             $stmt = Database::pdo()->prepare(
-                'UPDATE appointments
+                "UPDATE appointments
                  SET appointment_date = ?, start_time = ?, end_time = ?, duration_minutes = ?, professional_id = ?, updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ?'
+                 WHERE id = ? AND status IN ('pending', 'confirmed')"
             );
             $stmt->execute([$date, $startTime, $endTime, $durationMinutes, $professionalId, $id]);
-            return $stmt->rowCount() > 0 || self::find($id) !== null;
         } else {
             $stmt = Database::pdo()->prepare(
-                'UPDATE appointments
+                "UPDATE appointments
                  SET appointment_date = ?, start_time = ?, end_time = ?, duration_minutes = ?, updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ?'
+                 WHERE id = ? AND status IN ('pending', 'confirmed')"
             );
             $stmt->execute([$date, $startTime, $endTime, $durationMinutes, $id]);
-            return $stmt->rowCount() > 0 || self::find($id) !== null;
         }
+        if ($stmt->rowCount() > 0) {
+            return true;
+        }
+        $row = self::find($id);
+        return $row !== null
+            && in_array($row['status'], ['pending', 'confirmed'], true)
+            && $row['appointment_date'] === $date
+            && substr((string) $row['start_time'], 0, 5) === $startTime
+            && substr((string) $row['end_time'], 0, 5) === $endTime
+            && (int) $row['duration_minutes'] === $durationMinutes
+            && ($professionalId === null || (int) $row['professional_id'] === $professionalId);
     }
 
-    public static function updateStatus(int $id, string $status): void
+    /**
+     * Atualização crua de status (baixo nível, sem regra de transição).
+     * O fluxo do admin passa por ScheduleService::transitionAppointmentStatus(),
+     * que valida a transição e usa updateStatusIfCurrent()/reactivate().
+     */
+    public static function updateStatus(int $id, string $status): bool
     {
         $stmt = Database::pdo()->prepare('UPDATE appointments SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
         $stmt->execute([$status, $id]);
+        if ($stmt->rowCount() > 0) {
+            return true;
+        }
+        $row = self::find($id);
+        return $row !== null && $row['status'] === $status;
+    }
+
+    /** Muda o status só se ele ainda for $fromStatus (guarda contra corrida). */
+    public static function updateStatusIfCurrent(int $id, string $fromStatus, string $toStatus): bool
+    {
+        $stmt = Database::pdo()->prepare(
+            'UPDATE appointments SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = ?'
+        );
+        $stmt->execute([$toStatus, $id, $fromStatus]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Reativação explícita: volta de um status terminal para pendente ou
+     * confirmado, já com fim/duração recalculados do procedimento.
+     * Condicional ao status de origem; qualquer outra combinação é recusada.
+     */
+    public static function reactivate(int $id, string $fromStatus, string $toStatus, string $endTime, int $durationMinutes): bool
+    {
+        if (!in_array($fromStatus, ['completed', 'cancelled', 'no_show'], true)
+            || !in_array($toStatus, ['pending', 'confirmed'], true)) {
+            return false;
+        }
+        $stmt = Database::pdo()->prepare(
+            'UPDATE appointments
+             SET status = ?, end_time = ?, duration_minutes = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = ?'
+        );
+        $stmt->execute([$toStatus, $endTime, $durationMinutes, $id, $fromStatus]);
+        return $stmt->rowCount() > 0;
     }
 }

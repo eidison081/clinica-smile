@@ -36,6 +36,33 @@ final class ScheduleBlock
         return $stmt->fetchAll();
     }
 
+    public static function find(int $id): ?array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT sb.*, p.name AS professional_name
+             FROM schedule_blocks sb
+             LEFT JOIN professionals p ON p.id = sb.professional_id
+             WHERE sb.id = ?'
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    /** Todos os bloqueios da data (globais e individuais). */
+    public static function forDate(string $date): array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT sb.*, p.name AS professional_name
+             FROM schedule_blocks sb
+             LEFT JOIN professionals p ON p.id = sb.professional_id
+             WHERE sb.block_date = ?
+             ORDER BY sb.start_time ASC'
+        );
+        $stmt->execute([$date]);
+        return $stmt->fetchAll();
+    }
+
     public static function create(array $data): int
     {
         $stmt = Database::pdo()->prepare(
@@ -46,14 +73,16 @@ final class ScheduleBlock
             $data['block_date'],
             $data['start_time'],
             $data['end_time'],
-            trim($data['reason']),
+            trim((string) ($data['reason'] ?? '')),
         ]);
         return (int) Database::pdo()->lastInsertId();
     }
 
-    public static function delete(int $id): void
+    /** Retorna true só se uma linha foi realmente removida. */
+    public static function delete(int $id): bool
     {
         $stmt = Database::pdo()->prepare('DELETE FROM schedule_blocks WHERE id = ?');
         $stmt->execute([$id]);
+        return $stmt->rowCount() > 0;
     }
 }

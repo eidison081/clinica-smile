@@ -44,22 +44,31 @@ final class ClientAreaService
         return Database::driver() === 'mysql' ? ' FOR UPDATE' : '';
     }
 
+    /**
+     * Cria as tabelas auxiliares se faltarem, já no formato final da
+     * migration 005: FK de request_id para appointment_requests
+     * (ON DELETE/UPDATE CASCADE) e índice por request_id. Tabela já
+     * existente em formato antigo não é alterada aqui — quem a
+     * converte é a migration 005 na inicialização.
+     */
     public static function ensureTables(): void
     {
         $pdo = Database::pdo();
         if (Database::driver() === 'mysql') {
-            $pdo->exec("CREATE TABLE IF NOT EXISTS client_treatment_steps (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id BIGINT UNSIGNED NOT NULL, title VARCHAR(190) NOT NULL, description TEXT NULL, scheduled_date DATE NULL, scheduled_time VARCHAR(5) NULL, professional_name VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'pending', sort_order INT NOT NULL DEFAULT 0, approved_at TIMESTAMP NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cts_request (request_id, sort_order)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-            $pdo->exec("CREATE TABLE IF NOT EXISTS client_documents (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id BIGINT UNSIGNED NOT NULL, type VARCHAR(40) NOT NULL, title VARCHAR(190) NOT NULL, body TEXT NOT NULL, verification_code VARCHAR(60) NOT NULL UNIQUE, issued_date DATE NOT NULL, professional_name VARCHAR(190) NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cd_request (request_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-            $pdo->exec("CREATE TABLE IF NOT EXISTS client_checklist_items (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id BIGINT UNSIGNED NOT NULL, item_key VARCHAR(60) NOT NULL, label VARCHAR(255) NOT NULL, done TINYINT NOT NULL DEFAULT 0, sort_order INT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_cci (request_id, item_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-            $pdo->exec("CREATE TABLE IF NOT EXISTS client_reviews (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id BIGINT UNSIGNED NOT NULL, rating INT NOT NULL, comment TEXT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cr_request (request_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            // request_id INT UNSIGNED: mesmo tipo de appointment_requests.id (exigência da FK).
+            $pdo->exec("CREATE TABLE IF NOT EXISTS client_treatment_steps (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id INT UNSIGNED NOT NULL, title VARCHAR(190) NOT NULL, description TEXT NULL, scheduled_date DATE NULL, scheduled_time VARCHAR(5) NULL, professional_name VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'pending', sort_order INT NOT NULL DEFAULT 0, approved_at TIMESTAMP NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cts_request (request_id, sort_order), CONSTRAINT fk_cts_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS client_documents (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id INT UNSIGNED NOT NULL, type VARCHAR(40) NOT NULL, title VARCHAR(190) NOT NULL, body TEXT NOT NULL, verification_code VARCHAR(60) NOT NULL UNIQUE, issued_date DATE NOT NULL, professional_name VARCHAR(190) NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cd_request (request_id), CONSTRAINT fk_cd_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS client_checklist_items (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id INT UNSIGNED NOT NULL, item_key VARCHAR(60) NOT NULL, label VARCHAR(255) NOT NULL, done TINYINT NOT NULL DEFAULT 0, sort_order INT NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_cci (request_id, item_key), INDEX idx_cci_request (request_id), CONSTRAINT fk_cci_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS client_reviews (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id INT UNSIGNED NOT NULL, rating INT NOT NULL, comment TEXT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_cr_request (request_id), CONSTRAINT fk_cr_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
             return;
         }
-        $pdo->exec("CREATE TABLE IF NOT EXISTS client_treatment_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '', scheduled_date TEXT NULL, scheduled_time TEXT NULL, professional_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('done','current','pending')), sort_order INTEGER NOT NULL DEFAULT 0, approved_at TEXT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_treatment_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '', scheduled_date TEXT NULL, scheduled_time TEXT NULL, professional_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('done','current','pending')), sort_order INTEGER NOT NULL DEFAULT 0, approved_at TEXT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT fk_cts_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE)");
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cts_request ON client_treatment_steps(request_id, sort_order)');
-        $pdo->exec("CREATE TABLE IF NOT EXISTS client_documents (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, verification_code TEXT NOT NULL UNIQUE, issued_date TEXT NOT NULL, professional_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_documents (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, verification_code TEXT NOT NULL UNIQUE, issued_date TEXT NOT NULL, professional_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT fk_cd_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE)");
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cd_request ON client_documents(request_id)');
-        $pdo->exec("CREATE TABLE IF NOT EXISTS client_checklist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, item_key TEXT NOT NULL, label TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(request_id, item_key))");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS client_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), comment TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_checklist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, item_key TEXT NOT NULL, label TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(request_id, item_key), CONSTRAINT fk_cci_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE)");
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cci_request ON client_checklist_items(request_id)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS client_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), comment TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT fk_cr_request FOREIGN KEY (request_id) REFERENCES appointment_requests(id) ON DELETE CASCADE ON UPDATE CASCADE)");
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cr_request ON client_reviews(request_id)');
     }
 
@@ -301,7 +310,7 @@ final class ClientAreaService
             return false;
         }
         Database::pdo()->prepare('INSERT INTO client_reviews (request_id, rating, comment) VALUES (?, ?, ?)')
-            ->execute([$requestId, $rating, mb_substr(trim($comment), 0, 600)]);
+            ->execute([$requestId, $rating, str_sub(trim($comment), 0, 600)]);
         return true;
     }
 
@@ -448,56 +457,78 @@ final class ClientAreaService
 
     /**
      * Demonstração segura: reentrar pela demonstração restaura por
-     * completo a consulta fictícia, desfazendo o que a avaliação fez:
-     * data/horário de hoje às 09:00 (como no seed), profissional
-     * original, status confirmado/aprovado, etapas, documentos,
-     * checklist e avaliação de volta ao estado inicial. Só age sobre a
+     * completo a consulta fictícia, desfazendo o que a avaliação fez —
+     * mas numa vaga real e futura, nunca em horário fixo: profissional
+     * ativo compatível com a especialidade, respeitando dia da semana,
+     * expediente, almoço, bloqueios e consultas (ScheduleService::
+     * findAvailableSlot, de agora até 30 dias à frente, fuso da clínica;
+     * o profissional original é preferido no mesmo horário). Status
+     * confirmado/aprovado e etapas/documentos/checklist/avaliação voltam
+     * ao estado inicial, relativos à vaga encontrada. Tudo numa única
+     * transação, com os profissionais candidatos travados antes da busca.
+     * Sem vaga, nada é alterado e o erro é explícito. Só age sobre a
      * solicitação demonstrativa; cliente real nunca é tocado.
+     *
+     * @return array{ok:bool,error?:string,date?:string,time?:string,
+     *               professional_id?:int,appointment_id?:int}
      */
-    public static function restoreDemo(int $requestId): void
+    public static function restoreDemo(int $requestId): array
     {
         self::ensureTables();
-        self::withTransaction(static function () use ($requestId): void {
+
+        // Leitura prévia só para saber quais profissionais travar (ordem
+        // profissional -> solicitação/agendamento, como no restante da
+        // agenda); quem decide é o estado relido dentro da transação.
+        $pre = Database::pdo()->prepare(
+            'SELECT request_code, procedure_id FROM appointment_requests WHERE id = ? LIMIT 1'
+        );
+        $pre->execute([$requestId]);
+        $preRow = $pre->fetch();
+        if (!$preRow || strtoupper((string) $preRow['request_code']) !== 'SMILE-DEMO2026') {
+            return ['ok' => false, 'error' => 'Consulta demonstrativa não encontrada.'];
+        }
+        $preProcedureId = (int) $preRow['procedure_id'];
+
+        return self::withTransaction(static function () use ($requestId, $preProcedureId): array {
             $pdo = Database::pdo();
+            ScheduleService::lockProfessionals(
+                ScheduleService::compatibleActiveProfessionalIds($preProcedureId)
+            );
+
             $fresh = self::freshRequestForUpdate($requestId);
             if (!$fresh || strtoupper((string) $fresh['request_code']) !== 'SMILE-DEMO2026') {
-                return;
+                return ['ok' => false, 'error' => 'Consulta demonstrativa não encontrada.'];
             }
-
-            $professionalId = !empty($fresh['preferred_professional_id'])
-                ? (int) $fresh['preferred_professional_id']
-                : (int) ($fresh['professional_id'] ?? 0);
-            if ($professionalId <= 0) {
-                $stmt = $pdo->prepare(
-                    'SELECT p.id FROM professionals p
-                     INNER JOIN procedures pr ON pr.id = ? AND pr.specialty_id = p.specialty_id
-                     WHERE p.status = \'active\' ORDER BY p.id ASC LIMIT 1'
+            $procedureId = (int) $fresh['procedure_id'];
+            if ($procedureId !== $preProcedureId) {
+                ScheduleService::lockProfessionals(
+                    ScheduleService::compatibleActiveProfessionalIds($procedureId)
                 );
-                $stmt->execute([(int) $fresh['procedure_id']]);
-                $professionalId = (int) ($stmt->fetchColumn() ?: 0);
             }
-            if ($professionalId <= 0) {
-                return;
-            }
-            $profStmt = $pdo->prepare('SELECT name FROM professionals WHERE id = ?' . self::lockClause());
-            $profStmt->execute([$professionalId]);
-            $professionalName = (string) ($profStmt->fetchColumn() ?: 'Equipe Clínica Smile');
 
-            $duration = max(15, (int) $fresh['procedure_duration']);
-            $startTime = '09:00';
-            $endTime = ScheduleService::minutesToTime(ScheduleService::timeToMinutes($startTime) + $duration);
             $appointmentId = !empty($fresh['appointment_id']) ? (int) $fresh['appointment_id'] : null;
+            $preferredProfessionalId = !empty($fresh['preferred_professional_id'])
+                ? (int) $fresh['preferred_professional_id']
+                : (!empty($fresh['professional_id']) ? (int) $fresh['professional_id'] : null);
 
-            // Hoje às 09:00, como no seed; se outro atendimento/bloqueio
-            // ocupar o horário do profissional, avança o dia mantendo a hora.
-            $targetDate = date('Y-m-d');
-            for ($offset = 0; $offset <= 30; $offset++) {
-                $candidate = date('Y-m-d', strtotime("+{$offset} days"));
-                if (!self::demoSlotBusy($professionalId, $candidate, $startTime, $endTime, $appointmentId)) {
-                    $targetDate = $candidate;
-                    break;
-                }
+            // Vaga real futura; o próprio agendamento demo não bloqueia a
+            // busca. Sem vaga: erro claro e nenhuma escrita foi feita.
+            $slot = ScheduleService::findAvailableSlot(
+                $procedureId,
+                $preferredProfessionalId,
+                $appointmentId,
+                30
+            );
+            if ($slot === null) {
+                return ['ok' => false, 'error' => 'Não foi possível restaurar a demonstração: não há horário livre com profissional compatível nos próximos 30 dias.'];
             }
+
+            $professionalId = $slot['professional_id'];
+            $professionalName = $slot['professional_name'];
+            $targetDate = $slot['date'];
+            $startTime = $slot['time'];
+            $endTime = $slot['end_time'];
+            $duration = $slot['duration_minutes'];
 
             if ($appointmentId !== null) {
                 $pdo->prepare(
@@ -508,7 +539,7 @@ final class ClientAreaService
                      WHERE id = ?"
                 )->execute([
                     $targetDate, $startTime, $endTime, $duration,
-                    $professionalId, (int) $fresh['procedure_id'], $appointmentId,
+                    $professionalId, $procedureId, $appointmentId,
                 ]);
             } else {
                 // Agendamento demonstrativo foi excluído: recria e religa.
@@ -527,7 +558,7 @@ final class ClientAreaService
                      (patient_id, professional_id, procedure_id, appointment_date, start_time, end_time, duration_minutes, status, source, notes)
                      VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', 'admin', 'Consulta demonstrativa da área Minha Consulta (dados fictícios).')"
                 )->execute([
-                    $patientId, $professionalId, (int) $fresh['procedure_id'],
+                    $patientId, $professionalId, $procedureId,
                     $targetDate, $startTime, $endTime, $duration,
                 ]);
                 $appointmentId = (int) $pdo->lastInsertId();
@@ -554,34 +585,15 @@ final class ClientAreaService
                 'time' => $startTime,
                 'professional_name' => $professionalName,
             ]);
-        });
-    }
 
-    /** Outro atendimento ativo ou bloqueio ocupa o horário demonstrativo? */
-    private static function demoSlotBusy(int $professionalId, string $date, string $startTime, string $endTime, ?int $excludeAppointmentId): bool
-    {
-        $pdo = Database::pdo();
-        $sql = "SELECT COUNT(*) FROM appointments
-                WHERE professional_id = ? AND appointment_date = ?
-                  AND status IN ('pending', 'confirmed')
-                  AND substr(start_time, 1, 5) < ? AND substr(end_time, 1, 5) > ?";
-        $params = [$professionalId, $date, $endTime, $startTime];
-        if ($excludeAppointmentId !== null) {
-            $sql .= ' AND id != ?';
-            $params[] = $excludeAppointmentId;
-        }
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        if ((int) $stmt->fetchColumn() > 0) {
-            return true;
-        }
-        $stmt = $pdo->prepare(
-            'SELECT COUNT(*) FROM schedule_blocks
-             WHERE block_date = ? AND (professional_id IS NULL OR professional_id = ?)
-               AND substr(start_time, 1, 5) < ? AND substr(end_time, 1, 5) > ?'
-        );
-        $stmt->execute([$date, $professionalId, $endTime, $startTime]);
-        return (int) $stmt->fetchColumn() > 0;
+            return [
+                'ok' => true,
+                'date' => $targetDate,
+                'time' => $startTime,
+                'professional_id' => $professionalId,
+                'appointment_id' => $appointmentId,
+            ];
+        });
     }
 
     /** @return array<int,array{0:string,1:string}> */
@@ -595,7 +607,7 @@ final class ClientAreaService
             ['medicamentos', 'Listar medicamentos de uso contínuo e alergias para a equipe'],
             ['acompanhante', 'Se for usar sedação ou sair com desconforto, combinar um acompanhante'],
         ];
-        $p = mb_strtolower($procedure);
+        $p = str_lower($procedure);
         if (str_contains($p, 'faceta') || str_contains($p, 'lente') || str_contains($p, 'clareamento')) {
             $items[] = ['cor', 'Evitar batom escuro no dia, para a leitura fiel da cor do sorriso'];
             $items[] = ['cafe', 'Reduzir café, vinho e cigarro nos dias anteriores ao protocolo estético'];
@@ -614,7 +626,7 @@ final class ClientAreaService
 
     private static function postCareTemplate(string $procedure): array
     {
-        $p = mb_strtolower($procedure);
+        $p = str_lower($procedure);
         $specific = 'Siga a orientação individual registrada no seu documento de orientações.';
         if (str_contains($p, 'faceta') || str_contains($p, 'lente')) {
             $specific = 'Evite morder alimentos muito duros com os dentes da frente e use a placa de proteção, se indicada.';

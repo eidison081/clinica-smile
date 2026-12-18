@@ -219,14 +219,75 @@ if (!function_exists('status_label')) {
     }
 }
 
+/*
+ * Texto UTF-8 sem depender de ext-mbstring (declarada no composer.json,
+ * mas nem toda hospedagem a habilita): com a extensão, usa mb_*; sem ela,
+ * fallback seguro por expressões regulares UTF-8 / mapa de acentos.
+ * Nenhum outro arquivo deve chamar mb_* diretamente — use estes helpers.
+ * Entrada inválida em UTF-8 nunca quebra: cai para as funções de bytes.
+ */
 if (!function_exists('str_len')) {
     function str_len(string $value): int
     {
         if (function_exists('mb_strlen')) {
             return mb_strlen($value, 'UTF-8');
         }
-        $decoded = preg_replace('/[\x80-\xBF]/', '', $value);
-        return strlen($decoded ?? $value);
+        $count = preg_match_all('/./us', $value);
+        if ($count === false) {
+            $decoded = preg_replace('/[\x80-\xBF]/', '', $value);
+            return strlen($decoded ?? $value);
+        }
+        return $count;
+    }
+}
+
+if (!function_exists('str_sub')) {
+    /** Equivalente a mb_substr($value, $start, $length, 'UTF-8'). */
+    function str_sub(string $value, int $start, ?int $length = null): string
+    {
+        if (function_exists('mb_substr')) {
+            return mb_substr($value, $start, $length, 'UTF-8');
+        }
+        if (preg_match_all('/./us', $value, $chars) === false) {
+            return substr($value, $start, $length) ?: '';
+        }
+        return implode('', array_slice($chars[0], $start, $length));
+    }
+}
+
+if (!function_exists('str_lower')) {
+    /** Equivalente a mb_strtolower($value, 'UTF-8') para texto pt-BR/Latim-1. */
+    function str_lower(string $value): string
+    {
+        if (function_exists('mb_strtolower')) {
+            return mb_strtolower($value, 'UTF-8');
+        }
+        return strtr(strtolower($value), [
+            'À' => 'à', 'Á' => 'á', 'Â' => 'â', 'Ã' => 'ã', 'Ä' => 'ä', 'Å' => 'å',
+            'Æ' => 'æ', 'Ç' => 'ç', 'È' => 'è', 'É' => 'é', 'Ê' => 'ê', 'Ë' => 'ë',
+            'Ì' => 'ì', 'Í' => 'í', 'Î' => 'î', 'Ï' => 'ï', 'Ð' => 'ð', 'Ñ' => 'ñ',
+            'Ò' => 'ò', 'Ó' => 'ó', 'Ô' => 'ô', 'Õ' => 'õ', 'Ö' => 'ö', 'Ø' => 'ø',
+            'Ù' => 'ù', 'Ú' => 'ú', 'Û' => 'û', 'Ü' => 'ü', 'Ý' => 'ý', 'Þ' => 'þ',
+            'Œ' => 'œ', 'Š' => 'š', 'Ÿ' => 'ÿ', 'Ž' => 'ž',
+        ]);
+    }
+}
+
+if (!function_exists('str_upper')) {
+    /** Equivalente a mb_strtoupper($value, 'UTF-8') para texto pt-BR/Latim-1. */
+    function str_upper(string $value): string
+    {
+        if (function_exists('mb_strtoupper')) {
+            return mb_strtoupper($value, 'UTF-8');
+        }
+        return strtr(strtoupper($value), [
+            'à' => 'À', 'á' => 'Á', 'â' => 'Â', 'ã' => 'Ã', 'ä' => 'Ä', 'å' => 'Å',
+            'æ' => 'Æ', 'ç' => 'Ç', 'è' => 'È', 'é' => 'É', 'ê' => 'Ê', 'ë' => 'Ë',
+            'ì' => 'Ì', 'í' => 'Í', 'î' => 'Î', 'ï' => 'Ï', 'ð' => 'Ð', 'ñ' => 'Ñ',
+            'ò' => 'Ò', 'ó' => 'Ó', 'ô' => 'Ô', 'õ' => 'Õ', 'ö' => 'Ö', 'ø' => 'Ø',
+            'ù' => 'Ù', 'ú' => 'Ú', 'û' => 'Û', 'ü' => 'Ü', 'ý' => 'Ý', 'þ' => 'Þ',
+            'œ' => 'Œ', 'š' => 'Š', 'ÿ' => 'Ÿ', 'ž' => 'Ž', 'ß' => 'SS',
+        ]);
     }
 }
 
