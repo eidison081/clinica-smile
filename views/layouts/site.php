@@ -25,7 +25,11 @@ $ogImage = rtrim((string) app_config('url', ''), '/') . asset('img/og-share.jpg'
     <meta name="twitter:description" content="<?= e($metaDescription) ?>">
     <meta name="twitter:image" content="<?= e($ogImage) ?>">
     <meta name="theme-color" content="#2B1618">
-    <link rel="icon" type="image/svg+xml" href="<?= url('/favicon.svg') ?>">
+    <link rel="icon" href="<?= url('/favicon.ico?v=20261218') ?>" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="<?= url('/favicon-32.png?v=20261218') ?>">
+    <link rel="icon" type="image/png" sizes="16x16" href="<?= url('/favicon-16.png?v=20261218') ?>">
+    <link rel="apple-touch-icon" sizes="180x180" href="<?= url('/apple-touch-icon.png?v=20261218') ?>">
+    <link rel="manifest" href="<?= url('/site.webmanifest?v=20261218') ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,500;1,400;1,500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
