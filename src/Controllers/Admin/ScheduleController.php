@@ -27,7 +27,7 @@ final class ScheduleController
         }
 
         $date = (string) $request->query('date', date('Y-m-d'));
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        if (!ScheduleService::isRealDate($date)) {
             $date = date('Y-m-d');
         }
 
@@ -121,6 +121,8 @@ final class ScheduleController
             return Response::redirect('/admin/agenda');
         }
 
+        // Duração, status e origem são definidos pelo servidor.
+        unset($data['duration_minutes'], $data['status'], $data['source'], $data['end_time']);
         $res = ScheduleService::createAppointment($data);
         if (!$res['ok']) {
             Session::flash('error', $res['error']);

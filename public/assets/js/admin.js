@@ -25,22 +25,57 @@ document.addEventListener('DOMContentLoaded', () => {
         }, ms);
     });
 
-    // Modals
-    let lastModalTrigger = null;
+    // Modals: foco preso dentro do diálogo (Tab/Shift+Tab em ciclo),
+    // Escape fecha só o modal do topo e o foco volta ao botão que abriu.
+    const modalTriggers = new WeakMap();
+    const modalStack = [];
+    let bodyOverflowBeforeModal = '';
+    const focusableIn = (modal) => Array.from(modal.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+    document.querySelectorAll('.modal-backdrop').forEach((modal) => {
+        if (!modal.hasAttribute('role')) modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        if (!modal.hasAttribute('aria-hidden')) modal.setAttribute('aria-hidden', 'true');
+        // Nome acessível a partir do título do próprio modal.
+        if (!modal.hasAttribute('aria-label') && !modal.hasAttribute('aria-labelledby')) {
+            const heading = modal.querySelector('.modal-header h2, .modal-header h3, h2, h3');
+            if (heading) {
+                if (!heading.id) heading.id = (modal.id || 'modal') + '-title';
+                modal.setAttribute('aria-labelledby', heading.id);
+            }
+        }
+    });
+
     const openModal = (id) => {
         const modal = document.getElementById(id);
-        if (!modal) return;
-        lastModalTrigger = document.activeElement;
+        if (!modal || modal.classList.contains('is-open')) return;
+        modalTriggers.set(modal, document.activeElement);
+        if (!modalStack.length) {
+            bodyOverflowBeforeModal = document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+        }
+        modalStack.push(modal);
         modal.classList.add('is-open');
-        const first = modal.querySelector('select, input, textarea, button');
+        modal.setAttribute('aria-hidden', 'false');
+        const first = modal.querySelector('select, input:not([type="hidden"]), textarea')
+            || focusableIn(modal)[0];
         if (first) first.focus();
     };
 
     const closeModal = (modal) => {
         if (!modal || !modal.classList.contains('is-open')) return;
         modal.classList.remove('is-open');
-        if (lastModalTrigger && document.contains(lastModalTrigger)) lastModalTrigger.focus();
-        lastModalTrigger = null;
+        modal.setAttribute('aria-hidden', 'true');
+        const idx = modalStack.indexOf(modal);
+        if (idx !== -1) modalStack.splice(idx, 1);
+        if (!modalStack.length) document.body.style.overflow = bodyOverflowBeforeModal;
+        const trigger = modalTriggers.get(modal);
+        modalTriggers.delete(modal);
+        if (trigger && document.contains(trigger) && typeof trigger.focus === 'function') {
+            trigger.focus();
+        }
     };
 
     document.querySelectorAll('[data-modal-open]').forEach((btn) => {
@@ -62,8 +97,31 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.addEventListener('keydown', (e) => {
+        const modal = modalStack[modalStack.length - 1];
+        if (!modal) return;
         if (e.key === 'Escape') {
-            document.querySelectorAll('.modal-backdrop.is-open').forEach(closeModal);
+            e.preventDefault();
+            closeModal(modal);
+            return;
+        }
+        if (e.key !== 'Tab') return;
+        const focusable = focusableIn(modal);
+        if (!focusable.length) {
+            e.preventDefault();
+            return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (!modal.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
         }
     });
 

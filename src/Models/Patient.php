@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Core\Database;
+use App\Exceptions\AmbiguousPatientException;
 
 final class Patient
 {
@@ -78,12 +79,85 @@ final class Patient
         return $row ?: null;
     }
 
+    /** E-mail normalizado para comparação/gravação: sem espaços, minúsculo. */
+    public static function normalizeEmail(?string $email): string
+    {
+        return strtolower(trim((string) $email));
+    }
+
+    /**
+     * Telefone normalizado para comparação: só dígitos, sem código do país
+     * (55) nem zero de tronco, ex.: "+55 (11) 99999-0000" -> "11999990000".
+     */
+    public static function normalizePhone(?string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone) ?? '';
+        if (strlen($digits) >= 12 && str_starts_with($digits, '55')) {
+            $digits = substr($digits, 2);
+        }
+        if (strlen($digits) >= 11 && str_starts_with($digits, '0')) {
+            $digits = ltrim($digits, '0');
+        }
+        return $digits;
+    }
+
+    /**
+     * Localiza o paciente pelo e-mail OU pelo telefone, comparando os dois
+     * normalizados (caixa do e-mail e formatação do telefone não importam).
+     *
+     * Retorna null se ninguém casa. Se e-mail e telefone apontarem para
+     * pacientes diferentes — ou houver mais de um cadastro casando com o
+     * mesmo dado — lança AmbiguousPatientException em vez de escolher um.
+     *
+     * @throws AmbiguousPatientException
+     */
     public static function findByEmailOrPhone(string $email, string $phone): ?array
     {
-        $stmt = Database::pdo()->prepare('SELECT * FROM patients WHERE LOWER(email) = LOWER(?) OR phone = ? LIMIT 1');
-        $stmt->execute([trim($email), trim($phone)]);
-        $row = $stmt->fetch();
-        return $row ?: null;
+        $emailNorm = self::normalizeEmail($email);
+        $phoneNorm = self::normalizePhone($phone);
+        if ($emailNorm === '' && $phoneNorm === '') {
+            return null;
+        }
+
+        // Candidatos: e-mail exato (normalizado) ou telefone terminando nos
+        // mesmos 4 dígitos; a conferência fina é feita em PHP, normalizando
+        // o que está gravado (que pode estar formatado de qualquer jeito).
+        $where = [];
+        $params = [];
+        if ($emailNorm !== '') {
+            $where[] = 'LOWER(TRIM(email)) = ?';
+            $params[] = $emailNorm;
+        }
+        if (strlen($phoneNorm) >= 4) {
+            $where[] = 'phone LIKE ?';
+            $params[] = '%' . substr($phoneNorm, -4) . '%';
+        }
+        if ($where === []) {
+            return null;
+        }
+
+        $stmt = Database::pdo()->prepare(
+            'SELECT * FROM patients WHERE ' . implode(' OR ', $where)
+        );
+        $stmt->execute($params);
+
+        $matches = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $byEmail = $emailNorm !== '' && self::normalizeEmail($row['email'] ?? '') === $emailNorm;
+            $byPhone = $phoneNorm !== '' && self::normalizePhone($row['phone'] ?? '') === $phoneNorm;
+            if ($byEmail || $byPhone) {
+                $matches[(int) $row['id']] = $row;
+            }
+        }
+
+        if (count($matches) > 1) {
+            throw new AmbiguousPatientException(
+                'E-mail e telefone correspondem a mais de um paciente cadastrado. '
+                . 'Confira os cadastros antes de continuar para não vincular o agendamento à pessoa errada.'
+            );
+        }
+
+        return $matches === [] ? null : reset($matches);
     }
 
     public static function create(array $data): int
@@ -92,12 +166,13 @@ final class Patient
             'INSERT INTO patients (name, birth_date, phone, email, notes, status) VALUES (?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
-            trim($data['name']),
-            $data['birth_date'],
-            trim($data['phone']),
-            trim($data['email']),
+            trim((string) $data['name']),
+            // Data de nascimento desconhecida é NULL (migration 003), nunca uma data fictícia.
+            !empty($data['birth_date']) ? trim((string) $data['birth_date']) : null,
+            trim((string) $data['phone']),
+            self::normalizeEmail($data['email'] ?? ''),
             trim((string) ($data['notes'] ?? '')),
-            $data['status'] ?? 'active',
+            in_array($data['status'] ?? 'active', ['active', 'inactive'], true) ? ($data['status'] ?? 'active') : 'active',
         ]);
         return (int) Database::pdo()->lastInsertId();
     }
@@ -108,12 +183,12 @@ final class Patient
             'UPDATE patients SET name = ?, birth_date = ?, phone = ?, email = ?, notes = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
         );
         $stmt->execute([
-            trim($data['name']),
-            $data['birth_date'],
-            trim($data['phone']),
-            trim($data['email']),
+            trim((string) $data['name']),
+            !empty($data['birth_date']) ? trim((string) $data['birth_date']) : null,
+            trim((string) $data['phone']),
+            self::normalizeEmail($data['email'] ?? ''),
             trim((string) ($data['notes'] ?? '')),
-            $data['status'] ?? 'active',
+            in_array($data['status'] ?? 'active', ['active', 'inactive'], true) ? ($data['status'] ?? 'active') : 'active',
             $id,
         ]);
     }

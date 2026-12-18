@@ -10,7 +10,7 @@ final class AppointmentRequest
 {
     public static function all(?string $status = null): array
     {
-        $sql = 'SELECT r.*, pr.name AS procedure_name, pr.duration_minutes, pr.price AS procedure_price,
+        $sql = 'SELECT r.*, pr.name AS procedure_name, pr.duration_minutes, pr.specialty_id, pr.price AS procedure_price,
                        prof.name AS preferred_professional_name
                 FROM appointment_requests r
                 INNER JOIN procedures pr ON pr.id = r.procedure_id
@@ -81,7 +81,7 @@ final class AppointmentRequest
             !empty($data['preferred_professional_id']) ? (int) $data['preferred_professional_id'] : null,
             trim($data['patient_name']),
             trim($data['patient_phone']),
-            trim($data['patient_email']),
+            Patient::normalizeEmail($data['patient_email'] ?? ''),
             $data['preferred_date'],
             $data['preferred_time'],
             trim((string) ($data['notes'] ?? '')),
@@ -94,19 +94,27 @@ final class AppointmentRequest
         ];
     }
 
-    public static function markApproved(int $id, int $appointmentId): void
+    /**
+     * Aprova somente se ainda estiver pendente (transição condicional):
+     * retorna false se já foi aprovada/recusada ou não existe, para duas
+     * aprovações simultâneas não gerarem dois agendamentos.
+     */
+    public static function markApproved(int $id, int $appointmentId): bool
     {
         $stmt = Database::pdo()->prepare(
-            "UPDATE appointment_requests SET status = 'approved', appointment_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?"
+            "UPDATE appointment_requests SET status = 'approved', appointment_id = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'"
         );
         $stmt->execute([$appointmentId, $id]);
+        return $stmt->rowCount() > 0;
     }
 
-    public static function markRejected(int $id): void
+    /** Recusa somente se ainda estiver pendente; false caso contrário. */
+    public static function markRejected(int $id): bool
     {
         $stmt = Database::pdo()->prepare(
-            "UPDATE appointment_requests SET status = 'rejected', reviewed_at = CURRENT_TIMESTAMP WHERE id = ?"
+            "UPDATE appointment_requests SET status = 'rejected', reviewed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'"
         );
         $stmt->execute([$id]);
+        return $stmt->rowCount() > 0;
     }
 }

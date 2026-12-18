@@ -79,7 +79,6 @@ final class PatientController
         $v = (new Validator())
             ->required('name', $data['name'] ?? '', 'Nome')
             ->maxLen('name', $data['name'] ?? '', 150, 'Nome')
-            ->required('birth_date', $data['birth_date'] ?? '', 'Data de nascimento')
             ->date('birth_date', $data['birth_date'] ?? '', 'Data de nascimento')
             ->required('phone', $data['phone'] ?? '', 'Telefone')
             ->required('email', $data['email'] ?? '', 'E-mail')
@@ -106,7 +105,6 @@ final class PatientController
         $data = $request->all();
         $v = (new Validator())
             ->required('name', $data['name'] ?? '', 'Nome')
-            ->required('birth_date', $data['birth_date'] ?? '', 'Data de nascimento')
             ->date('birth_date', $data['birth_date'] ?? '', 'Data de nascimento')
             ->required('phone', $data['phone'] ?? '', 'Telefone')
             ->required('email', $data['email'] ?? '', 'E-mail')

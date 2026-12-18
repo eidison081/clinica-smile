@@ -115,7 +115,7 @@ $items = $pagination['items'];
             <div class="form-grid-2">
                 <div class="field-group">
                     <label>Data de Nascimento</label>
-                    <input type="date" name="birth_date" class="field-control" required>
+                    <input type="date" name="birth_date" class="field-control">
                 </div>
                 <div class="field-group">
                     <label>Telefone</label>
@@ -151,7 +151,7 @@ $items = $pagination['items'];
             <div class="form-grid-2">
                 <div class="field-group">
                     <label>Data de Nascimento</label>
-                    <input id="edit-pat-birth" type="date" name="birth_date" class="field-control" required>
+                    <input id="edit-pat-birth" type="date" name="birth_date" class="field-control">
                 </div>
                 <div class="field-group">
                     <label>Telefone</label>

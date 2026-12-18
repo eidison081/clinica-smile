@@ -67,11 +67,13 @@ final class DashboardService
         $stmt->execute([$startDate, $endDate]);
         $newPatients = (int) $stmt->fetchColumn();
 
-        // Attendance rate: completed / (completed + no_show)
+        // Attendance rate: completed / (completed + no_show).
+        // Sem concluídos nem ausências no período não há taxa: null
+        // (a tela mostra "Sem dados"), nunca um 100% inventado.
         $completedTotal = $statusMap['completed'];
         $noShowTotal = $statusMap['no_show'];
         $attendanceDenom = $completedTotal + $noShowTotal;
-        $attendanceRate = $attendanceDenom > 0 ? round(($completedTotal / $attendanceDenom) * 100, 1) : 100.0;
+        $attendanceRate = $attendanceDenom > 0 ? round(($completedTotal / $attendanceDenom) * 100, 1) : null;
 
         // 6-month financial evolution (actual received vs paid expenses)
         $months = [];

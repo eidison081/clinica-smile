@@ -103,7 +103,7 @@ final class Appointment
         return (int) Database::pdo()->lastInsertId();
     }
 
-    public static function reschedule(int $id, string $date, string $startTime, string $endTime, int $durationMinutes, ?int $professionalId = null): void
+    public static function reschedule(int $id, string $date, string $startTime, string $endTime, int $durationMinutes, ?int $professionalId = null): bool
     {
         if ($professionalId !== null) {
             $stmt = Database::pdo()->prepare(
@@ -112,6 +112,7 @@ final class Appointment
                  WHERE id = ?'
             );
             $stmt->execute([$date, $startTime, $endTime, $durationMinutes, $professionalId, $id]);
+            return $stmt->rowCount() > 0 || self::find($id) !== null;
         } else {
             $stmt = Database::pdo()->prepare(
                 'UPDATE appointments
@@ -119,6 +120,7 @@ final class Appointment
                  WHERE id = ?'
             );
             $stmt->execute([$date, $startTime, $endTime, $durationMinutes, $id]);
+            return $stmt->rowCount() > 0 || self::find($id) !== null;
         }
     }
 

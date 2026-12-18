@@ -9,18 +9,123 @@ use App\Models\Expense;
 use App\Models\Payment;
 use App\Models\RevenueContract;
 
+/**
+ * Regras financeiras da Clínica Smile.
+ *
+ * - Todo valor monetário é calculado em centavos (inteiro); float só
+ *   aparece na borda (entrada da tela e gravação nas colunas DECIMAL/REAL).
+ * - Pagamento só é registrado dentro de transação, com o contrato
+ *   travado (FOR UPDATE no MySQL; BEGIN IMMEDIATE no SQLite) e o saldo
+ *   relido dentro da transação: dois pagamentos simultâneos não passam
+ *   do saldo pendente.
+ * - Parcela informada precisa pertencer ao contrato do pagamento.
+ * - Vencimentos mensais respeitam o fim do mês: contrato em 31/01 vence
+ *   28/02 (ou 29/02), depois 31/03, 30/04 etc., sem transbordar o mês.
+ * - Despesa paga entra no caixa pela data do pagamento
+ *   (COALESCE(paid_at, expense_date)); despesa pendente, pela
+ *   expense_date. É a mesma data efetiva usada em Expense::all(),
+ *   fechamento, movimentações e relatório, para os totais baterem.
+ */
 final class FinancialService
 {
+    private const PAYMENT_METHODS = ['pix', 'cash', 'card', 'transfer'];
+
+    public static function toCents(float|int|string $amount): int
+    {
+        return (int) round(((float) $amount) * 100);
+    }
+
+    public static function fromCents(int $cents): float
+    {
+        return round($cents / 100, 2);
+    }
+
+    /**
+     * Executa $fn em transação com trava de escrita.
+     *
+     * SQLite: BEGIN IMMEDIATE via Database::beginTransaction(true).
+     * MySQL: transação PDO + SELECT ... FOR UPDATE nas linhas lidas
+     * dentro de $fn. Se já houver transação do chamador, participa
+     * dela sem abrir outra.
+     */
+    private static function withTransaction(callable $fn): mixed
+    {
+        // Helper compartilhado: BEGIN IMMEDIATE no SQLite, transação PDO
+        // no MySQL (trava por linha via lockClause()). Se já houver
+        // transação do chamador, participa dela sem confirmar/desfazer.
+        $owned = Database::beginTransaction(true);
+        try {
+            $result = $fn();
+            Database::commitTransaction($owned);
+            return $result;
+        } catch (\Throwable $e) {
+            Database::rollBackTransaction($owned);
+            throw $e;
+        }
+    }
+
+    private static function lockClause(): string
+    {
+        return Database::driver() === 'mysql' ? ' FOR UPDATE' : '';
+    }
+
+    private static function validDate(string $date): bool
+    {
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);
+        return $dt !== false && $dt->format('Y-m-d') === $date;
+    }
+
+    /**
+     * Soma $months meses mantendo o dia original, limitado ao último
+     * dia do mês de destino (31/01 + 1 mês = 28/02; + 2 meses = 31/03).
+     */
+    private static function addMonthsClamped(\DateTimeImmutable $base, int $months): \DateTimeImmutable
+    {
+        $totalMonths = ((int) $base->format('Y') * 12) + ((int) $base->format('n') - 1) + $months;
+        $year = intdiv($totalMonths, 12);
+        $month = ($totalMonths % 12) + 1;
+        $first = $base->setDate($year, $month, 1);
+        $day = min((int) $base->format('j'), (int) $first->format('t'));
+        return $first->setDate($year, $month, $day);
+    }
+
     public static function createContract(array $data): int
     {
-        $pdo = Database::pdo();
-        $pdo->beginTransaction();
+        $contractedCents = self::toCents($data['contracted_amount'] ?? 0);
+        if ($contractedCents <= 0) {
+            throw new \InvalidArgumentException('O valor contratado deve ser maior que zero.');
+        }
+        $count = (int) ($data['installments_count'] ?? 1);
+        if ($count < 1 || $count > 24) {
+            throw new \InvalidArgumentException('A quantidade de parcelas deve estar entre 1 e 24.');
+        }
+        $contractDate = (string) ($data['contract_date'] ?? '');
+        if ($contractDate === '') {
+            $contractDate = date('Y-m-d');
+        }
+        if (!self::validDate($contractDate)) {
+            throw new \InvalidArgumentException('Data do contrato inválida.');
+        }
+        $description = trim((string) ($data['description'] ?? ''));
+        if ($description === '') {
+            throw new \InvalidArgumentException('A descrição do contrato é obrigatória.');
+        }
+        $method = (string) ($data['payment_method_planned'] ?? 'pix');
+        if (!in_array($method, self::PAYMENT_METHODS, true)) {
+            throw new \InvalidArgumentException('Forma de pagamento inválida.');
+        }
+        $initialCents = isset($data['initial_payment']) && $data['initial_payment'] !== ''
+            ? self::toCents($data['initial_payment'])
+            : 0;
+        if ($initialCents < 0) {
+            throw new \InvalidArgumentException('O pagamento inicial não pode ser negativo.');
+        }
+        if ($initialCents > $contractedCents) {
+            throw new \InvalidArgumentException('O pagamento inicial não pode superar o valor contratado.');
+        }
 
-        try {
-            $contracted = round((float) $data['contracted_amount'], 2);
-            $count = max(1, min(24, (int) ($data['installments_count'] ?? 1)));
-            $contractDate = $data['contract_date'] ?: date('Y-m-d');
-
+        return self::withTransaction(static function () use ($data, $contractedCents, $count, $contractDate, $description, $method, $initialCents): int {
+            $pdo = Database::pdo();
             $stmt = $pdo->prepare(
                 'INSERT INTO revenue_contracts
                  (patient_id, appointment_id, procedure_id, category_id, description, contracted_amount, payment_method_planned, installments_count, contract_date, status, notes)
@@ -31,9 +136,9 @@ final class FinancialService
                 !empty($data['appointment_id']) ? (int) $data['appointment_id'] : null,
                 !empty($data['procedure_id']) ? (int) $data['procedure_id'] : null,
                 (int) $data['category_id'],
-                trim($data['description']),
-                $contracted,
-                $data['payment_method_planned'] ?? 'pix',
+                $description,
+                self::fromCents($contractedCents),
+                $method,
                 $count,
                 $contractDate,
                 'open',
@@ -42,48 +147,39 @@ final class FinancialService
 
             $contractId = (int) $pdo->lastInsertId();
 
-            $baseCents = (int) floor(($contracted * 100) / $count);
-            $totalCents = (int) round($contracted * 100);
-            $remainder = $totalCents - ($baseCents * $count);
-
+            // Parcelas em centavos: resto distribuído de 1 centavo nas
+            // primeiras parcelas, soma sempre igual ao contratado.
+            $baseCents = intdiv($contractedCents, $count);
+            $remainder = $contractedCents - ($baseCents * $count);
             $baseDate = new \DateTimeImmutable($contractDate);
             $instStmt = $pdo->prepare(
                 'INSERT INTO installments (contract_id, installment_number, due_date, amount_due, amount_paid, status)
                  VALUES (?, ?, ?, ?, 0, ?)'
             );
-
             for ($i = 1; $i <= $count; $i++) {
-                $cents = $baseCents + ($i === 1 ? $remainder : 0);
-                $dueDate = $i === 1 ? $baseDate : $baseDate->modify('+' . ($i - 1) . ' month');
+                $cents = $baseCents + ($i <= $remainder ? 1 : 0);
                 $instStmt->execute([
                     $contractId,
                     $i,
-                    $dueDate->format('Y-m-d'),
-                    round($cents / 100, 2),
+                    self::addMonthsClamped($baseDate, $i - 1)->format('Y-m-d'),
+                    self::fromCents($cents),
                     'pending',
                 ]);
             }
 
-            $initialPayment = isset($data['initial_payment']) ? round((float) $data['initial_payment'], 2) : 0.0;
-            if ($initialPayment > 0) {
+            if ($initialCents > 0) {
                 self::applyPaymentInternal(
                     $contractId,
-                    min($initialPayment, $contracted),
+                    $initialCents,
                     $contractDate,
-                    $data['payment_method_planned'] ?? 'pix',
+                    $method,
                     null,
                     'Pagamento inicial no ato da contratação'
                 );
             }
 
-            $pdo->commit();
             return $contractId;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
+        });
     }
 
     public static function recordPayment(
@@ -94,43 +190,65 @@ final class FinancialService
         ?int $installmentId = null,
         string $notes = ''
     ): array {
-        $contract = RevenueContract::findWithDetails($contractId);
-        if (!$contract) {
-            return ['ok' => false, 'error' => 'Contrato financeiro não encontrado.'];
-        }
-        if ($contract['status'] === 'cancelled') {
-            return ['ok' => false, 'error' => 'Não é possível registrar pagamento em contrato cancelado.'];
-        }
-
-        $pending = (float) $contract['pending_balance'];
-        $amount = round($amount, 2);
-        if ($amount <= 0) {
+        $amountCents = self::toCents($amount);
+        if ($amountCents <= 0) {
             return ['ok' => false, 'error' => 'O valor do pagamento deve ser maior que zero.'];
         }
-        if ($amount - $pending > 0.01) {
-            return [
-                'ok' => false,
-                'error' => 'Valor informado (' . money($amount) . ') excede o saldo pendente (' . money($pending) . ').',
-            ];
+        if (!self::validDate($paymentDate)) {
+            return ['ok' => false, 'error' => 'Data do pagamento inválida.'];
+        }
+        if (!in_array($paymentMethod, self::PAYMENT_METHODS, true)) {
+            return ['ok' => false, 'error' => 'Forma de pagamento inválida.'];
+        }
+        if ($installmentId !== null && $installmentId <= 0) {
+            return ['ok' => false, 'error' => 'A parcela informada não pertence a este contrato.'];
         }
 
-        $pdo = Database::pdo();
-        $pdo->beginTransaction();
-        try {
-            $paymentId = self::applyPaymentInternal($contractId, $amount, $paymentDate, $paymentMethod, $installmentId, $notes);
-            $pdo->commit();
-            return ['ok' => true, 'payment_id' => $paymentId];
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+        // Saldo conferido dentro da transação, com o contrato travado:
+        // nada é validado com leitura feita antes da trava.
+        return self::withTransaction(static function () use ($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes): array {
+            $pdo = Database::pdo();
+            $stmt = $pdo->prepare('SELECT id, contracted_amount, status FROM revenue_contracts WHERE id = ?' . self::lockClause());
+            $stmt->execute([$contractId]);
+            $contract = $stmt->fetch();
+            if (!$contract) {
+                return ['ok' => false, 'error' => 'Contrato financeiro não encontrado.'];
             }
-            throw $e;
-        }
+            if ($contract['status'] === 'cancelled') {
+                return ['ok' => false, 'error' => 'Não é possível registrar pagamento em contrato cancelado.'];
+            }
+
+            if ($installmentId !== null) {
+                $instStmt = $pdo->prepare('SELECT id FROM installments WHERE id = ? AND contract_id = ?' . self::lockClause());
+                $instStmt->execute([$installmentId, $contractId]);
+                if (!$instStmt->fetch()) {
+                    return ['ok' => false, 'error' => 'A parcela informada não pertence a este contrato.'];
+                }
+            }
+
+            $pendingCents = self::toCents($contract['contracted_amount'])
+                - Payment::sumCentsByContract($contractId);
+            if ($amountCents > $pendingCents) {
+                return [
+                    'ok' => false,
+                    'error' => 'Valor informado (' . money(self::fromCents($amountCents))
+                        . ') excede o saldo pendente (' . money(self::fromCents(max(0, $pendingCents))) . ').',
+                ];
+            }
+
+            $paymentId = self::applyPaymentInternal($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes);
+            return ['ok' => true, 'payment_id' => $paymentId];
+        });
     }
 
+    /**
+     * Grava o pagamento e distribui o valor entre as parcelas abertas.
+     * Deve ser chamado dentro de withTransaction(), com o contrato já
+     * travado/validado pelo chamador.
+     */
     private static function applyPaymentInternal(
         int $contractId,
-        float $amount,
+        int $amountCents,
         string $paymentDate,
         string $paymentMethod,
         ?int $installmentId,
@@ -138,38 +256,58 @@ final class FinancialService
     ): int {
         $pdo = Database::pdo();
 
-        $instStmt = $pdo->prepare('SELECT * FROM installments WHERE contract_id = ? ORDER BY installment_number ASC');
+        $cStmt = $pdo->prepare('SELECT contracted_amount, status FROM revenue_contracts WHERE id = ?' . self::lockClause());
+        $cStmt->execute([$contractId]);
+        $contract = $cStmt->fetch();
+        if (!$contract) {
+            throw new \InvalidArgumentException('Contrato financeiro não encontrado.');
+        }
+        if ($contract['status'] === 'cancelled') {
+            throw new \InvalidArgumentException('Não é possível registrar pagamento em contrato cancelado.');
+        }
+        $contractedCents = self::toCents($contract['contracted_amount']);
+
+        $instStmt = $pdo->prepare('SELECT * FROM installments WHERE contract_id = ? ORDER BY installment_number ASC' . self::lockClause());
         $instStmt->execute([$contractId]);
         $installments = $instStmt->fetchAll();
+
+        if ($installmentId !== null) {
+            $belongs = false;
+            foreach ($installments as $inst) {
+                if ((int) $inst['id'] === $installmentId) {
+                    $belongs = true;
+                    break;
+                }
+            }
+            if (!$belongs) {
+                throw new \InvalidArgumentException('A parcela informada não pertence a este contrato.');
+            }
+        }
 
         $targetInstallmentId = $installmentId;
         if ($targetInstallmentId === null) {
             foreach ($installments as $inst) {
-                if ($inst['status'] !== 'paid') {
+                if (self::toCents($inst['amount_due']) - self::toCents($inst['amount_paid']) > 0) {
                     $targetInstallmentId = (int) $inst['id'];
                     break;
                 }
             }
         }
 
-        $payStmt = $pdo->prepare(
-            'INSERT INTO payments (contract_id, installment_id, amount, payment_date, payment_method, notes)
-             VALUES (?, ?, ?, ?, ?, ?)'
-        );
-        $payStmt->execute([
+        $paymentId = Payment::create(
             $contractId,
             $targetInstallmentId,
-            $amount,
+            self::fromCents($amountCents),
             $paymentDate,
             $paymentMethod,
-            trim($notes),
-        ]);
-        $paymentId = (int) $pdo->lastInsertId();
+            $notes
+        );
 
-        // Allocate payment across open installments sequentially (starting with selected if provided)
-        $remaining = $amount;
+        // Distribui em centavos, começando pela parcela escolhida (se
+        // houver) e seguindo a ordem das demais parcelas abertas.
+        $ordered = $installments;
         if ($targetInstallmentId !== null) {
-            usort($installments, static function ($a, $b) use ($targetInstallmentId) {
+            usort($ordered, static function ($a, $b) use ($targetInstallmentId) {
                 if ((int) $a['id'] === $targetInstallmentId) {
                     return -1;
                 }
@@ -180,93 +318,109 @@ final class FinancialService
             });
         }
 
+        $remainingCents = $amountCents;
         $updInst = $pdo->prepare(
-            'UPDATE installments SET amount_paid = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+            'UPDATE installments SET amount_paid = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND contract_id = ?'
         );
-        foreach ($installments as $inst) {
-            if ($remaining <= 0.001) {
+        foreach ($ordered as $inst) {
+            if ($remainingCents <= 0) {
                 break;
             }
-            $due = (float) $inst['amount_due'];
-            $paid = (float) $inst['amount_paid'];
-            $open = max(0.0, round($due - $paid, 2));
-            if ($open <= 0.001) {
+            $dueCents = self::toCents($inst['amount_due']);
+            $paidCents = self::toCents($inst['amount_paid']);
+            $openCents = $dueCents - $paidCents;
+            if ($openCents <= 0) {
                 continue;
             }
-            $apply = min($remaining, $open);
-            $newPaid = round($paid + $apply, 2);
-            $newStatus = ($due - $newPaid) <= 0.01 ? 'paid' : 'partial';
-            $updInst->execute([$newPaid, $newStatus, (int) $inst['id']]);
-            $remaining = round($remaining - $apply, 2);
+            $applyCents = min($remainingCents, $openCents);
+            $newPaidCents = $paidCents + $applyCents;
+            $updInst->execute([
+                self::fromCents($newPaidCents),
+                $newPaidCents >= $dueCents ? 'paid' : 'partial',
+                (int) $inst['id'],
+                $contractId,
+            ]);
+            $remainingCents -= $applyCents;
         }
 
-        // Recalculate contract status
-        $sumStmt = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE contract_id = ?');
-        $sumStmt->execute([$contractId]);
-        $totalReceived = round((float) $sumStmt->fetchColumn(), 2);
-
-        $cStmt = $pdo->prepare('SELECT contracted_amount FROM revenue_contracts WHERE id = ?');
-        $cStmt->execute([$contractId]);
-        $contracted = round((float) $cStmt->fetchColumn(), 2);
-
+        // Status do contrato pelo total efetivamente recebido, em centavos.
+        $receivedCents = Payment::sumCentsByContract($contractId);
         $cStatus = 'open';
-        if ($totalReceived >= $contracted - 0.01) {
+        if ($receivedCents >= $contractedCents) {
             $cStatus = 'paid';
-        } elseif ($totalReceived > 0) {
+        } elseif ($receivedCents > 0) {
             $cStatus = 'partial';
         }
-
-        $updContract = $pdo->prepare('UPDATE revenue_contracts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
-        $updContract->execute([$cStatus, $contractId]);
+        $pdo->prepare('UPDATE revenue_contracts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+            ->execute([$cStatus, $contractId]);
 
         return $paymentId;
     }
 
-    public static function cashClosing(string $startDate, string $endDate): array
+    public static function cashClosing(string $startDate, string $endDate, ?string $paymentMethod = null, ?int $expenseCategoryId = null): array
     {
         $pdo = Database::pdo();
-        $methods = ['pix', 'cash', 'card', 'transfer'];
-        $inflowsByMethod = array_fill_keys($methods, 0.0);
-        $outflowsByMethod = array_fill_keys($methods, 0.0);
+        $inflowCents = array_fill_keys(self::PAYMENT_METHODS, 0);
+        $outflowCents = array_fill_keys(self::PAYMENT_METHODS, 0);
 
-        $inStmt = $pdo->prepare(
-            'SELECT payment_method, COALESCE(SUM(amount), 0) AS total
-             FROM payments
-             WHERE payment_date BETWEEN ? AND ?
-             GROUP BY payment_method'
-        );
-        $inStmt->execute([$startDate, $endDate]);
+        $inSql = 'SELECT payment_method, COALESCE(SUM(amount), 0) AS total
+                  FROM payments
+                  WHERE payment_date BETWEEN ? AND ?';
+        $inParams = [$startDate, $endDate];
+        if ($paymentMethod !== null && $paymentMethod !== '') {
+            $inSql .= ' AND payment_method = ?';
+            $inParams[] = $paymentMethod;
+        }
+        $inSql .= ' GROUP BY payment_method';
+        $inStmt = $pdo->prepare($inSql);
+        $inStmt->execute($inParams);
         foreach ($inStmt->fetchAll() as $row) {
-            $inflowsByMethod[$row['payment_method']] = (float) $row['total'];
+            $inflowCents[$row['payment_method']] = self::toCents($row['total']);
         }
 
-        $outStmt = $pdo->prepare(
-            "SELECT payment_method, COALESCE(SUM(amount), 0) AS total
-             FROM expenses
-             WHERE status = 'paid' AND COALESCE(paid_at, expense_date) BETWEEN ? AND ?
-             GROUP BY payment_method"
-        );
-        $outStmt->execute([$startDate, $endDate]);
+        // Saída paga conta na data do pagamento (paid_at), com
+        // expense_date apenas como reserva de registros antigos.
+        $outSql = "SELECT payment_method, COALESCE(SUM(amount), 0) AS total
+                   FROM expenses
+                   WHERE status = 'paid' AND COALESCE(paid_at, expense_date) BETWEEN ? AND ?";
+        $outParams = [$startDate, $endDate];
+        if ($paymentMethod !== null && $paymentMethod !== '') {
+            $outSql .= ' AND payment_method = ?';
+            $outParams[] = $paymentMethod;
+        }
+        if ($expenseCategoryId !== null && $expenseCategoryId > 0) {
+            $outSql .= ' AND category_id = ?';
+            $outParams[] = $expenseCategoryId;
+        }
+        $outSql .= ' GROUP BY payment_method';
+        $outStmt = $pdo->prepare($outSql);
+        $outStmt->execute($outParams);
         foreach ($outStmt->fetchAll() as $row) {
-            $outflowsByMethod[$row['payment_method']] = (float) $row['total'];
+            $outflowCents[$row['payment_method']] = self::toCents($row['total']);
         }
 
-        $totalIn = array_sum($inflowsByMethod);
-        $totalOut = array_sum($outflowsByMethod);
+        $totalInCents = array_sum($inflowCents);
+        $totalOutCents = array_sum($outflowCents);
 
         return [
-            'inflows_by_method' => $inflowsByMethod,
-            'outflows_by_method' => $outflowsByMethod,
-            'total_in' => round($totalIn, 2),
-            'total_out' => round($totalOut, 2),
-            'net_balance' => round($totalIn - $totalOut, 2),
+            'inflows_by_method' => array_map(static fn (int $c): float => self::fromCents($c), $inflowCents),
+            'outflows_by_method' => array_map(static fn (int $c): float => self::fromCents($c), $outflowCents),
+            'total_in' => self::fromCents($totalInCents),
+            'total_out' => self::fromCents($totalOutCents),
+            'net_balance' => self::fromCents($totalInCents - $totalOutCents),
+            'total_in_cents' => $totalInCents,
+            'total_out_cents' => $totalOutCents,
+            'net_balance_cents' => $totalInCents - $totalOutCents,
         ];
     }
 
     public static function movements(array $filters = [], int $limit = 100): array
     {
+        $limit = max(1, min(500, $limit));
         $payments = Payment::recent($filters, $limit);
-        $expenses = Expense::all(array_merge($filters, ['status' => 'paid']));
+        // Expense::all filtra pela data efetiva (paid_at da despesa paga),
+        // a mesma data exibida aqui e usada no fechamento de caixa.
+        $expenses = Expense::all(array_merge($filters, ['status' => 'paid']), $limit);
 
         $items = [];
         foreach ($payments as $p) {
@@ -276,18 +430,18 @@ final class FinancialService
                 'category' => $p['category_name'],
                 'description' => $p['contract_description'] . ' — ' . $p['patient_name'],
                 'payment_method' => $p['payment_method'],
-                'amount' => (float) $p['amount'],
+                'amount' => self::fromCents(self::toCents($p['amount'])),
                 'notes' => $p['notes'],
             ];
         }
         foreach ($expenses as $ex) {
             $items[] = [
-                'date' => $ex['paid_at'] ?: $ex['expense_date'],
+                'date' => $ex['effective_date'] ?? ($ex['paid_at'] ?: $ex['expense_date']),
                 'type' => 'outflow',
                 'category' => $ex['category_name'],
                 'description' => $ex['description'],
                 'payment_method' => $ex['payment_method'],
-                'amount' => (float) $ex['amount'],
+                'amount' => self::fromCents(self::toCents($ex['amount'])),
                 'notes' => $ex['notes'],
             ];
         }
@@ -311,6 +465,9 @@ final class FinancialService
             'payment_method' => $paymentMethod,
         ], 500);
 
+        // Despesas do período pela data efetiva: paga entra por paid_at,
+        // pendente por expense_date (ver Expense::all). Assim
+        // expenses_paid bate com as saídas do fechamento de caixa.
         $expenses = Expense::all([
             'start_date' => $startDate,
             'end_date' => $endDate,
@@ -318,47 +475,51 @@ final class FinancialService
             'payment_method' => $paymentMethod,
         ]);
 
-        $totalContracted = 0.0;
+        $totalContractedCents = 0;
         foreach ($contracts as $c) {
             if ($c['status'] !== 'cancelled') {
-                $totalContracted += (float) $c['contracted_amount'];
+                $totalContractedCents += self::toCents($c['contracted_amount']);
             }
         }
 
-        $totalReceived = 0.0;
-        foreach ($payments as $p) {
-            $totalReceived += (float) $p['amount'];
-        }
+        // Total recebido somado no banco, sem o limite da listagem.
+        $totalReceivedCents = Payment::totalCentsByFilters([
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'payment_method' => $paymentMethod,
+        ]);
 
-        $expensesPaid = 0.0;
-        $expensesPending = 0.0;
+        $expensesPaidCents = 0;
+        $expensesPendingCents = 0;
         foreach ($expenses as $e) {
             if ($e['status'] === 'paid') {
-                $expensesPaid += (float) $e['amount'];
+                $expensesPaidCents += self::toCents($e['amount']);
             } else {
-                $expensesPending += (float) $e['amount'];
+                $expensesPendingCents += self::toCents($e['amount']);
             }
         }
 
-        // Global pending receivables
+        // Carteira a receber global, em centavos.
         $receivablesRow = $pdo->query(
             "SELECT
                 COALESCE(SUM(CASE WHEN status != 'cancelled' THEN contracted_amount ELSE 0 END), 0) AS total_c,
                 COALESCE((SELECT SUM(pay.amount) FROM payments pay INNER JOIN revenue_contracts rc2 ON rc2.id = pay.contract_id WHERE rc2.status != 'cancelled'), 0) AS total_p
              FROM revenue_contracts"
         )->fetch();
-        $totalReceivable = max(0.0, round((float) $receivablesRow['total_c'] - (float) $receivablesRow['total_p'], 2));
+        $totalReceivableCents = max(0, self::toCents($receivablesRow['total_c']) - self::toCents($receivablesRow['total_p']));
 
         return [
             'start_date' => $startDate,
             'end_date' => $endDate,
-            'total_contracted' => round($totalContracted, 2),
-            'total_received' => round($totalReceived, 2),
-            'expenses_paid' => round($expensesPaid, 2),
-            'expenses_pending' => round($expensesPending, 2),
-            'net_cash_result' => round($totalReceived - $expensesPaid, 2),
-            'total_receivable_portfolio' => $totalReceivable,
-            'cash_closing' => self::cashClosing($startDate, $endDate),
+            'total_contracted' => self::fromCents($totalContractedCents),
+            'total_received' => self::fromCents($totalReceivedCents),
+            'expenses_paid' => self::fromCents($expensesPaidCents),
+            'expenses_pending' => self::fromCents($expensesPendingCents),
+            'net_cash_result' => self::fromCents($totalReceivedCents - $expensesPaidCents),
+            'total_receivable_portfolio' => self::fromCents($totalReceivableCents),
+            // Fechamento com os mesmos filtros do relatório, para o
+            // detalhamento por forma de pagamento bater com os KPIs.
+            'cash_closing' => self::cashClosing($startDate, $endDate, $paymentMethod, $categoryId),
             'contracts' => $contracts,
             'payments' => $payments,
             'expenses' => $expenses,

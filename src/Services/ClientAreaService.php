@@ -17,6 +17,33 @@ use App\Core\Database;
  */
 final class ClientAreaService
 {
+    /**
+     * Executa $fn em transação com trava de escrita (BEGIN IMMEDIATE no
+     * SQLite; transação PDO + SELECT ... FOR UPDATE no MySQL). Se já
+     * houver transação do chamador, participa dela. ensureTables() deve
+     * ser chamado antes: DDL no MySQL faz commit implícito.
+     */
+    private static function withTransaction(callable $fn): mixed
+    {
+        // Helper compartilhado: BEGIN IMMEDIATE no SQLite, transação PDO
+        // no MySQL (trava por linha via lockClause()). Se já houver
+        // transação do chamador, participa dela sem confirmar/desfazer.
+        $owned = Database::beginTransaction(true);
+        try {
+            $result = $fn();
+            Database::commitTransaction($owned);
+            return $result;
+        } catch (\Throwable $e) {
+            Database::rollBackTransaction($owned);
+            throw $e;
+        }
+    }
+
+    private static function lockClause(): string
+    {
+        return Database::driver() === 'mysql' ? ' FOR UPDATE' : '';
+    }
+
     public static function ensureTables(): void
     {
         $pdo = Database::pdo();
@@ -36,10 +63,51 @@ final class ClientAreaService
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_cr_request ON client_reviews(request_id)');
     }
 
-    /** Gera plano/documentos/checklist ricos e idempotentes para o cliente. */
+    /**
+     * Gera plano/documentos/checklist ricos e idempotentes para o cliente.
+     * A geração roda em transação com a solicitação travada e as contagens
+     * relidas dentro dela: dois acessos simultâneos não duplicam etapas.
+     */
     public static function ensureExtras(array $ctx): void
     {
         self::ensureTables();
+        if (self::extrasPresent($ctx)) {
+            return;
+        }
+        self::withTransaction(static function () use ($ctx): void {
+            $stmt = Database::pdo()->prepare('SELECT id FROM appointment_requests WHERE id = ?' . self::lockClause());
+            $stmt->execute([(int) $ctx['request_id']]);
+            if (!$stmt->fetch()) {
+                return;
+            }
+            self::insertMissingExtras($ctx);
+        });
+    }
+
+    private static function extrasPresent(array $ctx): bool
+    {
+        $pdo = Database::pdo();
+        $requestId = (int) $ctx['request_id'];
+        foreach (['client_treatment_steps', 'client_documents', 'client_checklist_items'] as $table) {
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM {$table} WHERE request_id = ?");
+            $stmt->execute([$requestId]);
+            if ((int) $stmt->fetchColumn() === 0) {
+                return false;
+            }
+        }
+        if (($ctx['code'] ?? '') === 'SMILE-DEMO2026') {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM client_reviews WHERE request_id = ?');
+            $stmt->execute([$requestId]);
+            if ((int) $stmt->fetchColumn() === 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Insere o que faltar dos extras. Tabelas já criadas; roda dentro de transação. */
+    private static function insertMissingExtras(array $ctx): void
+    {
         $pdo = Database::pdo();
         $requestId = (int) $ctx['request_id'];
         $base = new \DateTimeImmutable(($ctx['date'] ?: date('Y-m-d')) . ' ' . ($ctx['time'] ?: '09:00'));
@@ -214,13 +282,16 @@ final class ClientAreaService
     public static function saveChecklist(int $requestId, array $doneIds): void
     {
         self::ensureTables();
-        $pdo = Database::pdo();
-        $pdo->prepare('UPDATE client_checklist_items SET done = 0, updated_at = CURRENT_TIMESTAMP WHERE request_id = ?')
-            ->execute([$requestId]);
-        $upd = $pdo->prepare('UPDATE client_checklist_items SET done = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND request_id = ?');
-        foreach ($doneIds as $id) {
-            $upd->execute([(int) $id, $requestId]);
-        }
+        // Zerar e remarcar na mesma transação: ninguém vê o meio do caminho.
+        self::withTransaction(static function () use ($requestId, $doneIds): void {
+            $pdo = Database::pdo();
+            $pdo->prepare('UPDATE client_checklist_items SET done = 0, updated_at = CURRENT_TIMESTAMP WHERE request_id = ?')
+                ->execute([$requestId]);
+            $upd = $pdo->prepare('UPDATE client_checklist_items SET done = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND request_id = ?');
+            foreach ($doneIds as $id) {
+                $upd->execute([(int) $id, $requestId]);
+            }
+        });
     }
 
     public static function addReview(int $requestId, int $rating, string $comment): bool
@@ -245,20 +316,44 @@ final class ClientAreaService
     /** Vagas reais para remarcar (mesma disponibilidade do agendamento público). */
     public static function rescheduleOptions(array $ctx, string $date): array
     {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);
+        if ($dt === false || $dt->format('Y-m-d') !== $date) {
             return [];
         }
         $professionalId = !empty($ctx['professional_id']) ? (int) $ctx['professional_id'] : null;
         return ScheduleService::availableSlots((int) $ctx['procedure_id'], $date, $professionalId);
     }
 
+    /**
+     * Solicitação + agendamento relidos e travados dentro da transação.
+     * O $ctx da tela pode estar velho (admin cancelou/concluiu no meio);
+     * quem decide remarcar/cancelar é sempre este estado fresco.
+     */
+    private static function freshRequestForUpdate(int $requestId): ?array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT r.id AS request_id, r.request_code, r.status AS request_status,
+                    r.procedure_id, r.preferred_professional_id, r.patient_name,
+                    r.patient_phone, r.patient_email, r.appointment_id,
+                    a.patient_id, a.professional_id, a.procedure_id AS appointment_procedure_id,
+                    a.appointment_date, a.start_time, a.end_time, a.duration_minutes,
+                    a.status AS appointment_status,
+                    pr.name AS procedure_name, pr.duration_minutes AS procedure_duration
+             FROM appointment_requests r
+             LEFT JOIN appointments a ON a.id = r.appointment_id
+             INNER JOIN procedures pr ON pr.id = r.procedure_id
+             WHERE r.id = ? LIMIT 1' . self::lockClause()
+        );
+        $stmt->execute([$requestId]);
+        return $stmt->fetch() ?: null;
+    }
+
     /** @return array{ok:bool,error?:string} */
     public static function reschedule(array $ctx, string $date, string $time): array
     {
-        if (empty($ctx['appointment_id'])) {
-            return ['ok' => false, 'error' => 'Sua solicitação ainda não tem horário confirmado para remarcar. Fale com a clínica pelo WhatsApp.'];
-        }
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || !preg_match('/^\d{2}:\d{2}$/', $time)) {
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);
+        if ($dt === false || $dt->format('Y-m-d') !== $date
+            || !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) {
             return ['ok' => false, 'error' => 'Escolha uma data e um horário válidos.'];
         }
         $today = date('Y-m-d');
@@ -266,67 +361,227 @@ final class ClientAreaService
         if ($date < $today || $date > $limit) {
             return ['ok' => false, 'error' => 'A nova data precisa estar entre hoje e os próximos 60 dias.'];
         }
-        $options = self::rescheduleOptions($ctx, $date);
-        $chosen = null;
-        foreach ($options as $slot) {
-            if ($slot['time'] === $time) {
-                $chosen = $slot;
-                break;
-            }
-        }
-        if ($chosen === null) {
-            return ['ok' => false, 'error' => 'Esse horário não está mais livre. Escolha outro horário da lista.'];
-        }
-        $professionalId = !empty($ctx['professional_id'])
-            ? (int) $ctx['professional_id']
-            : (int) ($chosen['professionals'][0]['id'] ?? 0);
-        $result = ScheduleService::rescheduleAppointment((int) $ctx['appointment_id'], $date, $time, $professionalId ?: null);
-        if (!$result['ok']) {
-            return $result;
-        }
-        $pdo = Database::pdo();
-        $pdo->prepare("UPDATE appointments SET status = 'confirmed', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-            ->execute([(int) $ctx['appointment_id']]);
-        $pdo->prepare("UPDATE appointment_requests SET preferred_date = ?, preferred_time = ?, status = 'approved' WHERE id = ?")
-            ->execute([$date, $time, (int) $ctx['request_id']]);
-        // A etapa atual do plano acompanha a nova data.
+
         self::ensureTables();
-        $pdo->prepare("UPDATE client_treatment_steps SET scheduled_date = ?, scheduled_time = ? WHERE request_id = ? AND status = 'current'")
-            ->execute([$date, $time, (int) $ctx['request_id']]);
-        return ['ok' => true];
+        return self::withTransaction(static function () use ($ctx, $date, $time): array {
+            $pdo = Database::pdo();
+            $fresh = self::freshRequestForUpdate((int) $ctx['request_id']);
+            if (!$fresh || empty($fresh['appointment_id'])) {
+                return ['ok' => false, 'error' => 'Sua solicitação ainda não tem horário confirmado para remarcar. Fale com a clínica pelo WhatsApp.'];
+            }
+            if ($fresh['request_status'] === 'rejected'
+                || !in_array($fresh['appointment_status'], ['pending', 'confirmed'], true)) {
+                return ['ok' => false, 'error' => 'Esta consulta não pode mais ser remarcada por aqui. Fale com a clínica pelo WhatsApp.'];
+            }
+            $appointmentId = (int) $fresh['appointment_id'];
+            $professionalId = (int) $fresh['professional_id'];
+
+            // Trava o profissional: remarcação simultânea para a mesma
+            // agenda espera esta transação terminar (MySQL).
+            $profStmt = $pdo->prepare('SELECT name FROM professionals WHERE id = ?' . self::lockClause());
+            $profStmt->execute([$professionalId]);
+            $professionalName = (string) ($profStmt->fetchColumn() ?: '');
+
+            $sameSlot = $fresh['appointment_date'] === $date
+                && substr((string) $fresh['start_time'], 0, 5) === $time;
+            if (!$sameSlot) {
+                $freshCtx = array_merge($ctx, [
+                    'request_id' => (int) $fresh['request_id'],
+                    'appointment_id' => $appointmentId,
+                    'procedure_id' => (int) $fresh['procedure_id'],
+                    'professional_id' => $professionalId,
+                ]);
+                $chosen = null;
+                foreach (self::rescheduleOptions($freshCtx, $date) as $slot) {
+                    if ($slot['time'] === $time) {
+                        $chosen = $slot;
+                        break;
+                    }
+                }
+                if ($chosen === null) {
+                    return ['ok' => false, 'error' => 'Esse horário não está mais livre. Escolha outro horário da lista.'];
+                }
+                $result = ScheduleService::rescheduleAppointment($appointmentId, $date, $time, $professionalId);
+                if (!$result['ok']) {
+                    return $result;
+                }
+            }
+
+            // Agendamento, solicitação e etapa atual mudam juntos ou nada muda.
+            $pdo->prepare("UPDATE appointments SET status = 'confirmed', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+                ->execute([$appointmentId]);
+            $pdo->prepare("UPDATE appointment_requests SET preferred_date = ?, preferred_time = ?, preferred_professional_id = ?, status = 'approved' WHERE id = ?")
+                ->execute([$date, $time, $professionalId, (int) $fresh['request_id']]);
+            $pdo->prepare("UPDATE client_treatment_steps SET scheduled_date = ?, scheduled_time = ?, professional_name = ? WHERE request_id = ? AND status = 'current'")
+                ->execute([$date, $time, $professionalName, (int) $fresh['request_id']]);
+            return ['ok' => true];
+        });
     }
 
     /** @return array{ok:bool,error?:string} */
     public static function cancel(array $ctx): array
     {
-        if (in_array($ctx['status'] ?? '', ['Cancelado', 'Realizado', 'Faltou'], true)) {
-            return ['ok' => false, 'error' => 'Esta consulta não pode mais ser cancelada por aqui. Fale com a clínica pelo WhatsApp.'];
-        }
-        $pdo = Database::pdo();
-        if (!empty($ctx['appointment_id'])) {
-            $pdo->prepare("UPDATE appointments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-                ->execute([(int) $ctx['appointment_id']]);
-        }
-        $pdo->prepare("UPDATE appointment_requests SET status = 'rejected' WHERE id = ?")
-            ->execute([(int) $ctx['request_id']]);
-        return ['ok' => true];
+        return self::withTransaction(static function () use ($ctx): array {
+            $pdo = Database::pdo();
+            $fresh = self::freshRequestForUpdate((int) $ctx['request_id']);
+            if (!$fresh) {
+                return ['ok' => false, 'error' => 'Esta consulta não pode mais ser cancelada por aqui. Fale com a clínica pelo WhatsApp.'];
+            }
+            if (!empty($fresh['appointment_id'])) {
+                if (!in_array($fresh['appointment_status'], ['pending', 'confirmed'], true)) {
+                    return ['ok' => false, 'error' => 'Esta consulta não pode mais ser cancelada por aqui. Fale com a clínica pelo WhatsApp.'];
+                }
+            } elseif ($fresh['request_status'] === 'rejected') {
+                return ['ok' => false, 'error' => 'Esta consulta não pode mais ser cancelada por aqui. Fale com a clínica pelo WhatsApp.'];
+            }
+
+            // Agendamento e solicitação cancelam juntos ou nada muda.
+            if (!empty($fresh['appointment_id'])) {
+                $pdo->prepare("UPDATE appointments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+                    ->execute([(int) $fresh['appointment_id']]);
+            }
+            $pdo->prepare("UPDATE appointment_requests SET status = 'rejected' WHERE id = ?")
+                ->execute([(int) $fresh['request_id']]);
+            return ['ok' => true];
+        });
     }
 
     /**
-     * Demonstração segura: reentrar pela demonstração restaura a consulta
-     * fictícia se ela tiver sido cancelada durante a avaliação.
+     * Demonstração segura: reentrar pela demonstração restaura por
+     * completo a consulta fictícia, desfazendo o que a avaliação fez:
+     * data/horário de hoje às 09:00 (como no seed), profissional
+     * original, status confirmado/aprovado, etapas, documentos,
+     * checklist e avaliação de volta ao estado inicial. Só age sobre a
+     * solicitação demonstrativa; cliente real nunca é tocado.
      */
     public static function restoreDemo(int $requestId): void
     {
+        self::ensureTables();
+        self::withTransaction(static function () use ($requestId): void {
+            $pdo = Database::pdo();
+            $fresh = self::freshRequestForUpdate($requestId);
+            if (!$fresh || strtoupper((string) $fresh['request_code']) !== 'SMILE-DEMO2026') {
+                return;
+            }
+
+            $professionalId = !empty($fresh['preferred_professional_id'])
+                ? (int) $fresh['preferred_professional_id']
+                : (int) ($fresh['professional_id'] ?? 0);
+            if ($professionalId <= 0) {
+                $stmt = $pdo->prepare(
+                    'SELECT p.id FROM professionals p
+                     INNER JOIN procedures pr ON pr.id = ? AND pr.specialty_id = p.specialty_id
+                     WHERE p.status = \'active\' ORDER BY p.id ASC LIMIT 1'
+                );
+                $stmt->execute([(int) $fresh['procedure_id']]);
+                $professionalId = (int) ($stmt->fetchColumn() ?: 0);
+            }
+            if ($professionalId <= 0) {
+                return;
+            }
+            $profStmt = $pdo->prepare('SELECT name FROM professionals WHERE id = ?' . self::lockClause());
+            $profStmt->execute([$professionalId]);
+            $professionalName = (string) ($profStmt->fetchColumn() ?: 'Equipe Clínica Smile');
+
+            $duration = max(15, (int) $fresh['procedure_duration']);
+            $startTime = '09:00';
+            $endTime = ScheduleService::minutesToTime(ScheduleService::timeToMinutes($startTime) + $duration);
+            $appointmentId = !empty($fresh['appointment_id']) ? (int) $fresh['appointment_id'] : null;
+
+            // Hoje às 09:00, como no seed; se outro atendimento/bloqueio
+            // ocupar o horário do profissional, avança o dia mantendo a hora.
+            $targetDate = date('Y-m-d');
+            for ($offset = 0; $offset <= 30; $offset++) {
+                $candidate = date('Y-m-d', strtotime("+{$offset} days"));
+                if (!self::demoSlotBusy($professionalId, $candidate, $startTime, $endTime, $appointmentId)) {
+                    $targetDate = $candidate;
+                    break;
+                }
+            }
+
+            if ($appointmentId !== null) {
+                $pdo->prepare(
+                    "UPDATE appointments
+                     SET appointment_date = ?, start_time = ?, end_time = ?, duration_minutes = ?,
+                         professional_id = ?, procedure_id = ?, status = 'confirmed',
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ?"
+                )->execute([
+                    $targetDate, $startTime, $endTime, $duration,
+                    $professionalId, (int) $fresh['procedure_id'], $appointmentId,
+                ]);
+            } else {
+                // Agendamento demonstrativo foi excluído: recria e religa.
+                $patientStmt = $pdo->prepare('SELECT id FROM patients WHERE email = ? LIMIT 1');
+                $patientStmt->execute([(string) $fresh['patient_email']]);
+                $patientId = (int) ($patientStmt->fetchColumn() ?: 0);
+                if ($patientId <= 0) {
+                    $pdo->prepare(
+                        "INSERT INTO patients (name, birth_date, phone, email, notes, status)
+                         VALUES (?, '1991-09-22', ?, ?, 'Cliente demonstrativo da área Minha Consulta (dados fictícios).', 'active')"
+                    )->execute([(string) $fresh['patient_name'], (string) $fresh['patient_phone'], (string) $fresh['patient_email']]);
+                    $patientId = (int) $pdo->lastInsertId();
+                }
+                $pdo->prepare(
+                    "INSERT INTO appointments
+                     (patient_id, professional_id, procedure_id, appointment_date, start_time, end_time, duration_minutes, status, source, notes)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', 'admin', 'Consulta demonstrativa da área Minha Consulta (dados fictícios).')"
+                )->execute([
+                    $patientId, $professionalId, (int) $fresh['procedure_id'],
+                    $targetDate, $startTime, $endTime, $duration,
+                ]);
+                $appointmentId = (int) $pdo->lastInsertId();
+            }
+
+            $pdo->prepare(
+                "UPDATE appointment_requests
+                 SET status = 'approved', preferred_date = ?, preferred_time = ?,
+                     preferred_professional_id = ?, appointment_id = ?
+                 WHERE id = ?"
+            )->execute([$targetDate, $startTime, $professionalId, $appointmentId, $requestId]);
+
+            // Etapas/documentos/checklist/avaliação regenerados do zero,
+            // relativos à data e ao profissional restaurados.
+            foreach (['client_treatment_steps', 'client_documents', 'client_checklist_items', 'client_reviews'] as $table) {
+                $pdo->prepare("DELETE FROM {$table} WHERE request_id = ?")->execute([$requestId]);
+            }
+            self::insertMissingExtras([
+                'request_id' => $requestId,
+                'code' => 'SMILE-DEMO2026',
+                'patient_name' => (string) $fresh['patient_name'],
+                'procedure_name' => (string) $fresh['procedure_name'],
+                'date' => $targetDate,
+                'time' => $startTime,
+                'professional_name' => $professionalName,
+            ]);
+        });
+    }
+
+    /** Outro atendimento ativo ou bloqueio ocupa o horário demonstrativo? */
+    private static function demoSlotBusy(int $professionalId, string $date, string $startTime, string $endTime, ?int $excludeAppointmentId): bool
+    {
         $pdo = Database::pdo();
-        $stmt = $pdo->prepare('SELECT appointment_id FROM appointment_requests WHERE id = ? LIMIT 1');
-        $stmt->execute([$requestId]);
-        $appointmentId = $stmt->fetchColumn();
-        $pdo->prepare("UPDATE appointment_requests SET status = 'approved' WHERE id = ?")->execute([$requestId]);
-        if ($appointmentId) {
-            $pdo->prepare("UPDATE appointments SET status = 'confirmed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('cancelled','no_show')")
-                ->execute([(int) $appointmentId]);
+        $sql = "SELECT COUNT(*) FROM appointments
+                WHERE professional_id = ? AND appointment_date = ?
+                  AND status IN ('pending', 'confirmed')
+                  AND substr(start_time, 1, 5) < ? AND substr(end_time, 1, 5) > ?";
+        $params = [$professionalId, $date, $endTime, $startTime];
+        if ($excludeAppointmentId !== null) {
+            $sql .= ' AND id != ?';
+            $params[] = $excludeAppointmentId;
         }
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        if ((int) $stmt->fetchColumn() > 0) {
+            return true;
+        }
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM schedule_blocks
+             WHERE block_date = ? AND (professional_id IS NULL OR professional_id = ?)
+               AND substr(start_time, 1, 5) < ? AND substr(end_time, 1, 5) > ?'
+        );
+        $stmt->execute([$date, $professionalId, $endTime, $startTime]);
+        return (int) $stmt->fetchColumn() > 0;
     }
 
     /** @return array<int,array{0:string,1:string}> */

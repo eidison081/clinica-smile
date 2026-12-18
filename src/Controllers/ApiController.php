@@ -16,7 +16,7 @@ final class ApiController
         $date = (string) $request->query('date', '');
         $profId = (int) $request->query('professional_id', 0);
 
-        if ($procedureId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        if ($procedureId <= 0 || !ScheduleService::isRealDate($date)) {
             return Response::json(['slots' => []], 400);
         }
 

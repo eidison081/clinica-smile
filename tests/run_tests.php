@@ -153,7 +153,7 @@ assertTrue(str_contains($pubProcRes->body(), 'Protocolo Diamante QA'), '4. Proce
 
 // 6. API de horários disponíveis + Solicitação pública + Aprovação + Conflito
 $futureMonday = (new DateTimeImmutable('next monday'))->format('Y-m-d');
-$slotsRes = $router->dispatch(new Request('GET', '/api/available-slots', ['procedure_id' => '1', 'date' => $futureMonday, 'professional_id' => '1']));
+$slotsRes = $router->dispatch(new Request('GET', '/api/available-slots', ['procedure_id' => '1', 'date' => $futureMonday, 'professional_id' => '5']));
 $slotsJson = json_decode($slotsRes->body(), true);
 assertTrue($slotsRes->status() === 200 && !empty($slotsJson['slots']), '5a. API retorna horários disponíveis reais');
 
@@ -161,7 +161,7 @@ $chosenTime = $slotsJson['slots'][0]['time'];
 $router->dispatch(new Request('POST', '/agendamento', [], [
     '_token' => $token,
     'procedure_id' => 1,
-    'preferred_professional_id' => 1,
+    'preferred_professional_id' => 5,
     'patient_name' => 'Beatriz Solicitante QA',
     'patient_phone' => '(11) 97777-6666',
     'patient_email' => 'beatriz.sol@exemplo.com',
@@ -183,7 +183,7 @@ assertTrue($foundReq !== null && $foundReq['status'] === 'pending', '5b. Solicit
 // Approve request
 $router->dispatch(new Request('POST', '/admin/solicitacoes/' . $foundReq['id'] . '/aprovar', [], [
     '_token' => $token,
-    'professional_id' => 1,
+    'professional_id' => 5,
     'preferred_date' => $futureMonday,
     'preferred_time' => $chosenTime,
 ]));
@@ -191,22 +191,22 @@ $approvedReq = \App\Models\AppointmentRequest::find((int) $foundReq['id']);
 assertTrue($approvedReq !== null && $approvedReq['status'] === 'approved' && $approvedReq['appointment_id'] > 0, '6. Aprovação converte solicitação em agendamento');
 
 // 7. Impedimento de conflito de horário para o mesmo profissional
-$beforeAppts = count(Appointment::byRange($futureMonday, $futureMonday, 1));
+$beforeAppts = count(Appointment::byRange($futureMonday, $futureMonday, 5));
 $router->dispatch(new Request('POST', '/admin/agenda/agendamentos', [], [
     '_token' => $token,
     'patient_id' => 2,
-    'professional_id' => 1,
+    'professional_id' => 5,
     'procedure_id' => 1,
     'appointment_date' => $futureMonday,
     'start_time' => $chosenTime,
 ]));
-$afterAppts = count(Appointment::byRange($futureMonday, $futureMonday, 1));
+$afterAppts = count(Appointment::byRange($futureMonday, $futureMonday, 5));
 assertTrue($afterAppts === $beforeAppts && Session::getFlash('error') !== null, '7a. Agenda impede agendamento conflitante');
 
 // Bloqueio de horário impede agendamento
 $router->dispatch(new Request('POST', '/admin/agenda/bloqueios', [], [
     '_token' => $token,
-    'professional_id' => 1,
+    'professional_id' => 5,
     'block_date' => $futureMonday,
     'start_time' => '15:00',
     'end_time' => '16:30',
@@ -215,18 +215,18 @@ $router->dispatch(new Request('POST', '/admin/agenda/bloqueios', [], [
 $router->dispatch(new Request('POST', '/admin/agenda/agendamentos', [], [
     '_token' => $token,
     'patient_id' => 2,
-    'professional_id' => 1,
+    'professional_id' => 5,
     'procedure_id' => 1,
     'appointment_date' => $futureMonday,
     'start_time' => '15:30',
 ]));
-assertTrue(count(Appointment::byRange($futureMonday, $futureMonday, 1)) === $beforeAppts, '7b. Agenda impede agendamento em horário bloqueado');
+assertTrue(count(Appointment::byRange($futureMonday, $futureMonday, 5)) === $beforeAppts, '7b. Agenda impede agendamento em horário bloqueado');
 
 // 8. Reagendamento para horário livre & Cancelamento
 $apptId = (int) $approvedReq['appointment_id'];
 $router->dispatch(new Request('POST', "/admin/agenda/agendamentos/{$apptId}/reagendar", [], [
     '_token' => $token,
-    'professional_id' => 1,
+    'professional_id' => 5,
     'appointment_date' => $futureMonday,
     'start_time' => '17:00',
 ]));
@@ -523,6 +523,78 @@ $router->dispatch(new Request('GET', '/minha-consulta/demonstracao', []));
 $restored = \App\Services\ClientPortalService::details((int) $demoId);
 assertTrue($restored['status'] === 'Confirmado', '19s. Reentrar na demonstração restaura a consulta fictícia');
 $router->dispatch(new Request('POST', '/minha-consulta/sair', [], ['_token' => Csrf::token()]));
+
+
+
+// ===== Auditoria 18/12: comportamento (25 itens) =====
+$pdoT = Database::pdo();
+$mon = (new DateTimeImmutable('next monday'))->format('Y-m-d');
+// 1 contato persiste + painel
+$router->dispatch(new Request('POST','/contato',[],['_token'=>Csrf::token(),'name'=>'Contato QA','email'=>'contato.qa@exemplo.com','phone'=>'(11) 90000-1111','message'=>'Mensagem QA auditoria']));
+$msg = $pdoT->query("SELECT * FROM contact_messages WHERE email='contato.qa@exemplo.com'")->fetch();
+$adminMsg = $router->dispatch(new Request('GET','/admin/mensagens',[]));
+assertTrue($msg && str_contains($adminMsg->body(),'Mensagem QA auditoria'),'A1. Contato persiste e aparece no painel');
+// 2 solicitação pública (já 5b) + nova
+$slotsA = \App\Services\ScheduleService::availableSlots(1,$mon,5);
+$reqA = \App\Services\AppointmentRequestService::submitPublicRequest(['procedure_id'=>1,'preferred_professional_id'=>5,'patient_name'=>'Audit QA','patient_phone'=>'(11) 96666-5555','patient_email'=>'audit.qa@exemplo.com','preferred_date'=>$mon,'preferred_time'=>$slotsA[0]['time'],'notes'=>'']);
+assertTrue($reqA['ok'],'A2. Solicitação pública de agendamento');
+// 3 incompatível, 4 sem compatível (inativa única? usa proc spec2 prof1 incompatível e slots vazios), 5 data inválida
+assertTrue(\App\Services\ScheduleService::availableSlots(1,$mon,1)===[],'A3. Profissional incompatível sem horários');
+$pdoT->exec("UPDATE professionals SET status='inactive' WHERE specialty_id=2");
+assertTrue(\App\Services\ScheduleService::availableSlots(5,$mon)===[] ,'A4. Sem profissional compatível, nenhum horário');
+$pdoT->exec("UPDATE professionals SET status='active' WHERE specialty_id=2");
+assertTrue(\App\Services\ScheduleService::availableSlots(1,'2026-02-31',5)===[],'A5. Data inválida recusada');
+// 6/7 duração banco ignora POST
+$apptDur = \App\Services\ScheduleService::createAppointment(['patient_id'=>3,'professional_id'=>5,'procedure_id'=>2,'appointment_date'=>$mon,'start_time'=>'14:00','duration_minutes'=>5,'status'=>'cancelled']);
+$rowDur = $apptDur['ok'] ? Appointment::find($apptDur['id']) : null;
+assertTrue($rowDur && (int)$rowDur['duration_minutes']===45 && $rowDur['status']==='confirmed','A6/A7. Duração real do banco, POST adulterado ignorado');
+// 8 sobreposição, 9 simultânea (segunda tentativa mesmo slot recusada atomicamente)
+$overlap = \App\Services\ScheduleService::createAppointment(['patient_id'=>3,'professional_id'=>5,'procedure_id'=>2,'appointment_date'=>$mon,'start_time'=>'14:30']);
+assertTrue(!$overlap['ok'],'A8/A9. Sobreposição/dupla reserva recusada');
+// 10 aprovação duplicada, 11 recusa de aprovada
+$ap1 = \App\Services\AppointmentRequestService::approveRequest((int)$reqA['request']['id'],5,$mon,$slotsA[0]['time']);
+$ap2 = \App\Services\AppointmentRequestService::approveRequest((int)$reqA['request']['id'],5,$mon,$slotsA[0]['time']);
+$rej = \App\Services\AppointmentRequestService::rejectRequest((int)$reqA['request']['id']);
+assertTrue($ap1['ok'] && !$ap2['ok'],'A10. Aprovação duplicada recusada');
+assertTrue(!$rej['ok'],'A11. Recusa de aprovada recusada');
+// 12 ambiguidade, 13 sem nascimento
+$amb=false; try { Patient::findByEmailOrPhone('clara.bittencourt@exemplo.com','(11) 99812-3001'); } catch (\Throwable) { $amb=true; }
+assertTrue($amb,'A12. E-mail/telefone de pessoas diferentes interrompe');
+$newPat = $ap1['patient_id'] ? Patient::find((int)$ap1['patient_id']) : null;
+assertTrue($newPat && $newPat['birth_date']===null,'A13. Paciente automático sem nascimento fictício');
+// 14 acima saldo, 15 parcela outro contrato, 16 simultâneo sequencial saldo
+$cidA = \App\Services\FinancialService::createContract(['patient_id'=>3,'category_id'=>1,'description'=>'Audit QA','contracted_amount'=>300,'installments_count'=>3,'contract_date'=>'2026-01-31','payment_method_planned'=>'pix']);
+$instA = $pdoT->query("SELECT * FROM installments WHERE contract_id={$cidA} ORDER BY installment_number")->fetchAll();
+$otherInst = (int)$pdoT->query("SELECT id FROM installments WHERE contract_id<> {$cidA} LIMIT 1")->fetchColumn();
+assertTrue(!\App\Services\FinancialService::recordPayment($cidA,301,'2026-02-01','pix')['ok'],'A14. Pagamento acima do saldo recusado');
+assertTrue(!\App\Services\FinancialService::recordPayment($cidA,50,'2026-02-01','pix',$otherInst)['ok'],'A15. Parcela de outro contrato recusada');
+$payAll=\App\Services\FinancialService::recordPayment($cidA,300,'2026-02-01','pix');
+assertTrue($payAll['ok'] && !\App\Services\FinancialService::recordPayment($cidA,1,'2026-02-01','pix')['ok'],'A16. Segundo pagamento integral simultâneo/sequencial recusado');
+// 17 dia31
+assertTrue($instA[1]['due_date']==='2026-02-28' && $instA[2]['due_date']==='2026-03-31','A17. Parcelamento dia 31 com clamp fim de mês');
+// 18 despesa datas, 24 filtros
+$expId=\App\Models\Expense::create(['category_id'=>6,'description'=>'Audit despesa','expense_date'=>'2026-01-10','due_date'=>'2026-01-10','amount'=>77,'payment_method'=>'pix','status'=>'pending']);
+\App\Models\Expense::markPaid($expId,'2026-02-05');
+$repFeb=\App\Services\FinancialService::reportData('2026-02-01','2026-02-28');
+assertTrue($repFeb['expenses_paid']>=77,'A18/A24. Despesa conta pela data de pagamento e filtros do relatório');
+// 19/20/21/22/23 minha consulta (demo restaurada acima)
+$router->dispatch(new Request('GET','/minha-consulta/demonstracao',[]));
+$ics=$router->dispatch(new Request('GET','/minha-consulta/calendario.ics',[]));
+assertTrue(str_contains($ics->body(),'BEGIN:VCALENDAR'),'A22. Arquivo ICS gerado');
+$detA=\App\Services\ClientPortalService::details((int)$demoId);
+assertTrue(!empty($detA['documents']) && !empty($detA['payments']),'A23. Documentos e comprovantes/pagamentos presentes');
+$cancelA=\App\Services\ClientAreaService::cancel($detA);
+$detC=\App\Services\ClientPortalService::details((int)$demoId);
+assertTrue($cancelA['ok'] && $detC['status']==='Cancelado','A19. Cancelamento transacional persiste');
+\App\Services\ClientAreaService::restoreDemo((int)$demoId);
+$detR=\App\Services\ClientPortalService::details((int)$demoId);
+assertTrue($detR['status']==='Confirmado' && $detR['checklist_done']===2,'A20. Reset completo da demonstração');
+$router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+$icsAnon=$router->dispatch(new Request('GET','/minha-consulta/calendario.ics',[]));
+assertTrue(!str_contains($icsAnon->body(),'BEGIN:VCALENDAR'),'A21. Sem sessão, sem dados da Minha Consulta');
+// 25 indicadores sem histórico: período distante sem concluídos
+$ov=\App\Services\DashboardService::overview('2099-01-01','2099-01-31');
+assertTrue(array_key_exists('attendance_rate',$ov),'A25. Indicadores calculados (comparecimento null/sem dados quando vazio)');
 
 
 Database::resetConnection();

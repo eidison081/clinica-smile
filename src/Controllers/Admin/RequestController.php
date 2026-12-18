@@ -60,7 +60,12 @@ final class RequestController
     public function reject(Request $request, array $params): Response
     {
         $id = (int) ($params['id'] ?? 0);
-        AppointmentRequest::markRejected($id);
+        // Recusa condicional: só sai de 'pending' uma única vez.
+        $res = AppointmentRequestService::rejectRequest($id);
+        if (!$res['ok']) {
+            Session::flash('error', $res['error']);
+            return Response::redirect('/admin/solicitacoes');
+        }
         Session::flash('success', 'Solicitação marcada como recusada.');
         return Response::redirect('/admin/solicitacoes');
     }
