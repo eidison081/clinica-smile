@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" fill="none">
+  <defs>
+    <linearGradient id="sbg" x1="0" y1="0" x2="1000" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#111110"/>
+      <stop offset="1" stop-color="#1C1A17"/>
+    </linearGradient>
+    <radialGradient id="sglow" cx="0.65" cy="0.3" r="0.55">
+      <stop offset="0" stop-color="#F5F0E7" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#D6C09A" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#111110" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1000" height="760" fill="url(#sbg)"/>
+  <rect width="1000" height="760" fill="url(#sglow)"/>
+  <!-- Diffused daylight curtain slits -->
+  <g fill="#F5F0E7" fill-opacity="0.045">
+    <rect x="640" y="60" width="42" height="540" rx="21"/>
+    <rect x="705" y="60" width="42" height="540" rx="21"/>
+    <rect x="770" y="60" width="42" height="540" rx="21"/>
+    <rect x="835" y="60" width="42" height="540" rx="21"/>
+  </g>
+  <!--Minimalist cabinetry -->
+  <rect x="90" y="130" width="380" height="470" rx="4" fill="#171614" stroke="#D6C09A" stroke-opacity="0.22"/>
+  <line x1="280" y1="130" x2="280" y2="600" stroke="#F5F0E7" stroke-opacity="0.07"/>
+  <line x1="90" y1="430" x2="470" y2="430" stroke="#D6C09A" stroke-opacity="0.28"/>
+  <!-- Sculptural ergonomic silhouette -->
+  <path d="M240 560C290 500 375 480 490 485C595 490 675 445 735 375" stroke="#D6C09A" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M210 595C295 535 390 515 510 520C620 525 710 470 780 385" stroke="#F5F0E7" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round"/>
+  <circle cx="520" cy="235" r="78" stroke="#D6C09A" stroke-opacity="0.55" stroke-width="1.5"/>
+  <circle cx="520" cy="235" r="46" stroke="#F5F0E7" stroke-opacity="0.25" stroke-width="1"/>
+  <circle cx="520" cy="235" r="10" fill="#D6C09A" fill-opacity="0.8"/>
+  <line x1="520" y1="0" x2="520" y2="157" stroke="#D6C09A" stroke-opacity="0.35"/>
+</svg>

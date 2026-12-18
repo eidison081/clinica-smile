@@ -1,0 +1,160 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\Database;
+
+final class DashboardService
+{
+    public static function overview(string $startDate, string $endDate): array
+    {
+        $pdo = Database::pdo();
+        $today = date('Y-m-d');
+
+        // Contracted revenue in period (excluding cancelled)
+        $stmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(contracted_amount), 0) FROM revenue_contracts WHERE status != 'cancelled' AND contract_date BETWEEN ? AND ?"
+        );
+        $stmt->execute([$startDate, $endDate]);
+        $contractedPeriod = round((float) $stmt->fetchColumn(), 2);
+
+        // Cash actually received in period
+        $stmt = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE payment_date BETWEEN ? AND ?');
+        $stmt->execute([$startDate, $endDate]);
+        $receivedPeriod = round((float) $stmt->fetchColumn(), 2);
+
+        // Paid expenses in period
+        $stmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE status = 'paid' AND COALESCE(paid_at, expense_date) BETWEEN ? AND ?"
+        );
+        $stmt->execute([$startDate, $endDate]);
+        $expensesPaidPeriod = round((float) $stmt->fetchColumn(), 2);
+
+        // Pending expenses (accounts payable total)
+        $accountsPayable = round((float) $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE status = 'pending'")->fetchColumn(), 2);
+
+        // Total accounts receivable across active contracts
+        $recRow = $pdo->query(
+            "SELECT
+                COALESCE(SUM(CASE WHEN status != 'cancelled' THEN contracted_amount ELSE 0 END), 0) AS contracted,
+                COALESCE((SELECT SUM(p.amount) FROM payments p INNER JOIN revenue_contracts rc ON rc.id = p.contract_id WHERE rc.status != 'cancelled'), 0) AS paid
+             FROM revenue_contracts"
+        )->fetch();
+        $accountsReceivable = max(0.0, round((float) $recRow['contracted'] - (float) $recRow['paid'], 2));
+
+        // Appointments today
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM appointments WHERE appointment_date = ? AND status != 'cancelled'");
+        $stmt->execute([$today]);
+        $appointmentsToday = (int) $stmt->fetchColumn();
+
+        // Status counts in period
+        $stmt = $pdo->prepare(
+            'SELECT status, COUNT(*) AS qty FROM appointments WHERE appointment_date BETWEEN ? AND ? GROUP BY status'
+        );
+        $stmt->execute([$startDate, $endDate]);
+        $statusMap = ['pending' => 0, 'confirmed' => 0, 'completed' => 0, 'cancelled' => 0, 'no_show' => 0];
+        foreach ($stmt->fetchAll() as $row) {
+            $statusMap[$row['status']] = (int) $row['qty'];
+        }
+
+        // Pending website requests
+        $pendingRequests = (int) $pdo->query("SELECT COUNT(*) FROM appointment_requests WHERE status = 'pending'")->fetchColumn();
+
+        // New patients in period
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM patients WHERE substr(created_at, 1, 10) BETWEEN ? AND ?');
+        $stmt->execute([$startDate, $endDate]);
+        $newPatients = (int) $stmt->fetchColumn();
+
+        // Attendance rate: completed / (completed + no_show)
+        $completedTotal = $statusMap['completed'];
+        $noShowTotal = $statusMap['no_show'];
+        $attendanceDenom = $completedTotal + $noShowTotal;
+        $attendanceRate = $attendanceDenom > 0 ? round(($completedTotal / $attendanceDenom) * 100, 1) : 100.0;
+
+        // 6-month financial evolution (actual received vs paid expenses)
+        $months = [];
+        $baseMonth = new \DateTimeImmutable(date('Y-m-01'));
+        for ($i = 5; $i >= 0; $i--) {
+            $mStart = $baseMonth->modify("-{$i} months");
+            $mEnd = $mStart->modify('last day of this month');
+            $sStr = $mStart->format('Y-m-d');
+            $eStr = $mEnd->format('Y-m-d');
+
+            $inS = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM payments WHERE payment_date BETWEEN ? AND ?');
+            $inS->execute([$sStr, $eStr]);
+            $inVal = round((float) $inS->fetchColumn(), 2);
+
+            $outS = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE status = 'paid' AND COALESCE(paid_at, expense_date) BETWEEN ? AND ?");
+            $outS->execute([$sStr, $eStr]);
+            $outVal = round((float) $outS->fetchColumn(), 2);
+
+            $months[] = [
+                'label' => self::ptMonthLabel($mStart),
+                'received' => $inVal,
+                'expenses' => $outVal,
+            ];
+        }
+
+        // Top procedures in period (or all non-cancelled)
+        $stmt = $pdo->prepare(
+            "SELECT pr.name, COUNT(a.id) AS total_count, COALESCE(SUM(pr.price), 0) AS reference_value
+             FROM appointments a
+             INNER JOIN procedures pr ON pr.id = a.procedure_id
+             WHERE a.status != 'cancelled' AND a.appointment_date BETWEEN ? AND ?
+             GROUP BY pr.id, pr.name
+             ORDER BY total_count DESC, reference_value DESC
+             LIMIT 5"
+        );
+        $stmt->execute([$startDate, $endDate]);
+        $topProcedures = $stmt->fetchAll();
+
+        // Upcoming appointments (from today onwards)
+        $stmt = $pdo->prepare(
+            "SELECT a.*, p.name AS patient_name, prof.name AS professional_name, prof.accent_color AS professional_color, pr.name AS procedure_name
+             FROM appointments a
+             INNER JOIN patients p ON p.id = a.patient_id
+             INNER JOIN professionals prof ON prof.id = a.professional_id
+             INNER JOIN procedures pr ON pr.id = a.procedure_id
+             WHERE a.appointment_date >= ? AND a.status IN ('confirmed', 'pending')
+             ORDER BY a.appointment_date ASC, a.start_time ASC
+             LIMIT 6"
+        );
+        $stmt->execute([$today]);
+        $upcoming = $stmt->fetchAll();
+
+        return [
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'contracted_period' => $contractedPeriod,
+            'received_period' => $receivedPeriod,
+            'expenses_paid_period' => $expensesPaidPeriod,
+            'operating_result' => round($receivedPeriod - $expensesPaidPeriod, 2),
+            'accounts_payable' => $accountsPayable,
+            'accounts_receivable' => $accountsReceivable,
+            'appointments_today' => $appointmentsToday,
+            'confirmed_count' => $statusMap['confirmed'],
+            'pending_count' => $statusMap['pending'] + $pendingRequests,
+            'pending_appointments_count' => $statusMap['pending'],
+            'pending_requests_count' => $pendingRequests,
+            'cancelled_count' => $statusMap['cancelled'],
+            'completed_count' => $statusMap['completed'],
+            'new_patients' => $newPatients,
+            'attendance_rate' => $attendanceRate,
+            'monthly_evolution' => $months,
+            'top_procedures' => $topProcedures,
+            'upcoming_appointments' => $upcoming,
+        ];
+    }
+
+    private static function ptMonthLabel(\DateTimeImmutable $dt): string
+    {
+        $map = [
+            1 => 'Jan', 2 => 'Fev', 3 => 'Mar', 4 => 'Abr',
+            5 => 'Mai', 6 => 'Jun', 7 => 'Jul', 8 => 'Ago',
+            9 => 'Set', 10 => 'Out', 11 => 'Nov', 12 => 'Dez',
+        ];
+        return ($map[(int) $dt->format('n')] ?? $dt->format('M')) . '/' . $dt->format('y');
+    }
+}

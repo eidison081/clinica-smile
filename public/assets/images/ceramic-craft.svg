@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" fill="none">
+  <defs>
+    <linearGradient id="cbg" x1="0" y1="0" x2="1000" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#141311"/>
+      <stop offset="1" stop-color="#090909"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1="350" y1="220" x2="650" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FAF6EE"/>
+      <stop offset="0.6" stop-color="#EFE7D8"/>
+      <stop offset="1" stop-color="#D6C09A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1000" height="760" fill="url(#cbg)"/>
+  <circle cx="500" cy="380" r="270" stroke="#D6C09A" stroke-opacity="0.18" stroke-width="1"/>
+  <!-- Sculptural porcelain facets arranged in harmonic curve -->
+  <rect x="295" y="295" width="76" height="170" rx="34" fill="url(#porcelain)" fill-opacity="0.92"/>
+  <rect x="385" y="265" width="84" height="205" rx="38" fill="url(#porcelain)"/>
+  <rect x="483" y="252" width="90" height="222" rx="40" fill="url(#porcelain)"/>
+  <rect x="587" y="270" width="82" height="198" rx="36" fill="url(#porcelain)" fill-opacity="0.94"/>
+  <rect x="683" y="302" width="68" height="158" rx="30" fill="url(#porcelain)" fill-opacity="0.86"/>
+  <!-- Golden ratio smile arc -->
+  <path d="M235 450C345 555 655 555 765 450" stroke="#D6C09A" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M265 480C365 568 635 568 735 480" stroke="#B89A62" stroke-opacity="0.6" stroke-width="1" stroke-linecap="round"/>
+</svg>

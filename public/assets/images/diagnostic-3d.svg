@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" fill="none">
+  <defs>
+    <radialGradient id="dg" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#D6C09A" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#090909" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1000" height="760" fill="#090909"/>
+  <rect width="1000" height="760" fill="url(#dg)"/>
+  <!-- Precision grid -->
+  <g stroke="#F5F0E7" stroke-opacity="0.05" stroke-width="1">
+    <line x1="0" y1="190" x2="1000" y2="190"/><line x1="0" y1="380" x2="1000" y2="380"/><line x1="0" y1="570" x2="1000" y2="570"/>
+    <line x1="250" y1="0" x2="250" y2="760"/><line x1="500" y1="0" x2="500" y2="760"/><line x1="750" y1="0" x2="750" y2="760"/>
+  </g>
+  <!-- Golden ratio harmonic arcs & 3D scan wave -->
+  <circle cx="500" cy="380" r="245" stroke="#D6C09A" stroke-opacity="0.25" stroke-dasharray="4 8"/>
+  <circle cx="500" cy="380" r="185" stroke="#D6C09A" stroke-opacity="0.45"/>
+  <path d="M180 390C280 280 390 250 500 380C610 510 720 480 820 370" stroke="#D6C09A" stroke-width="2" stroke-opacity="0.9"/>
+  <path d="M180 420C290 315 395 295 500 410C605 525 715 505 820 400" stroke="#F5F0E7" stroke-width="1" stroke-opacity="0.4"/>
+  <path d="M180 360C275 245 385 210 500 350C615 490 725 450 820 340" stroke="#B89A62" stroke-width="1" stroke-opacity="0.5"/>
+  <!-- Crosshair calibration points -->
+  <circle cx="500" cy="380" r="5" fill="#D6C09A"/>
+  <circle cx="340" cy="306" r="4" fill="#F5F0E7"/>
+  <circle cx="660" cy="454" r="4" fill="#F5F0E7"/>
+</svg>

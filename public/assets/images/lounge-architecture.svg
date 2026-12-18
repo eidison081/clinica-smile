@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#090909"/>
+      <stop offset="0.55" stop-color="#151412"/>
+      <stop offset="1" stop-color="#090909"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.34" r="0.48">
+      <stop offset="0" stop-color="#D6C09A" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#B89A62" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#090909" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brass" x1="300" y1="120" x2="900" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F5F0E7" stop-opacity="0.7"/>
+      <stop offset="0.5" stop-color="#D6C09A"/>
+      <stop offset="1" stop-color="#B89A62" stop-opacity="0.4"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="200" y1="520" x2="1000" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22201D"/>
+      <stop offset="0.5" stop-color="#2D2A24"/>
+      <stop offset="1" stop-color="#161513"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#bg)"/>
+  <rect width="1200" height="800" fill="url(#halo)"/>
+  <!-- Architectural recessed arches -->
+  <path d="M220 760V350C220 140 390 40 600 40C810 40 980 140 980 350V760" stroke="url(#brass)" stroke-opacity="0.28" stroke-width="1.5"/>
+  <path d="M310 760V370C310 205 440 120 600 120C760 120 890 205 890 370V760" stroke="url(#brass)" stroke-opacity="0.48" stroke-width="1.5"/>
+  <path d="M405 760V390C405 270 492 205 600 205C708 205 795 270 795 390V760" stroke="#D6C09A" stroke-opacity="0.7" stroke-width="1.2"/>
+  <!-- Vertical fluted marble columns -->
+  <g stroke="#F5F0E7" stroke-opacity="0.06" stroke-width="1">
+    <line x1="90" y1="0" x2="90" y2="800"/><line x1="125" y1="0" x2="125" y2="800"/><line x1="160" y1="0" x2="160" y2="800"/>
+    <line x1="1040" y1="0" x2="1040" y2="800"/><line x1="1075" y1="0" x2="1075" y2="800"/><line x1="1110" y1="0" x2="1110" y2="800"/>
+  </g>
+  <!-- Suspended sculptural ring chandelier -->
+  <line x1="600" y1="0" x2="600" y2="210" stroke="#D6C09A" stroke-opacity="0.35" stroke-width="1"/>
+  <ellipse cx="600" cy="275" rx="135" ry="34" stroke="#D6C09A" stroke-width="2" stroke-opacity="0.8"/>
+  <ellipse cx="600" cy="275" rx="135" ry="34" stroke="#F5F0E7" stroke-width="0.6" stroke-opacity="0.6"/>
+  <!-- Travertine monolith reception desk -->
+  <rect x="270" y="545" width="660" height="175" rx="2" fill="url(#stone)" stroke="#D6C09A" stroke-opacity="0.35" stroke-width="1.2"/>
+  <line x1="270" y1="560" x2="930" y2="560" stroke="#D6C09A" stroke-opacity="0.5" stroke-width="1"/>
+  <rect x="335" y="610" width="530" height="1" fill="#F5F0E7" fill-opacity="0.1"/>
+  <!-- Ambient reflection floor -->
+  <rect x="0" y="720" width="1200" height="80" fill="#070707" fill-opacity="0.85"/>
+  <ellipse cx="600" cy="720" rx="340" ry="12" fill="#D6C09A" fill-opacity="0.12"/>
+</svg>

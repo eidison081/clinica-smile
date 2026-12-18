@@ -1,0 +1,47 @@
+/* Contato flutuante: WhatsApp + assistente virtual (Quiet Luxury) */
+.smile-contact{position:fixed;right:1.1rem;bottom:1.1rem;z-index:220;display:flex;flex-direction:column;align-items:flex-end;gap:.7rem;font-family:Manrope,sans-serif}
+.smile-contact-buttons{display:flex;gap:.55rem}
+.smile-whatsapp,.smile-chat-toggle{display:inline-flex;align-items:center;gap:.5rem;min-height:50px;padding:.65rem 1rem;border-radius:999px;font-weight:600;font-size:.92rem;text-decoration:none;box-shadow:0 14px 36px rgba(43,22,24,.22);cursor:pointer;font-family:inherit}
+.smile-whatsapp{background:var(--wine,#2B1618);color:var(--porcelain,#F7F3EE);border:1px solid var(--bronze,#A67C47)}
+.smile-whatsapp svg{width:21px;height:21px;fill:var(--bronze-light,#D2AE72);flex:none}
+.smile-whatsapp:hover{background:var(--wine-2,#43222A)}
+.smile-chat-toggle{display:none;background:var(--porcelain,#F7F3EE);color:var(--wine,#2B1618);border:1px solid var(--bronze,#A67C47)}
+.smile-contact.is-enhanced .smile-chat-toggle{display:inline-flex}
+.smile-chat-toggle svg{width:20px;height:20px;fill:var(--bronze-deep,#7A5A2E);flex:none}
+.smile-whatsapp:focus-visible,.smile-chat-toggle:focus-visible,.smile-chat button:focus-visible,.smile-chat input:focus-visible,.smile-chat a:focus-visible{outline:2px solid var(--bronze,#A67C47);outline-offset:3px}
+.smile-chat{width:min(390px,calc(100vw - 2rem));max-height:min(620px,calc(100dvh - 7.5rem));display:flex;flex-direction:column;background:#fffdf9;border:1px solid var(--sand,#D9C9BC);box-shadow:0 24px 70px rgba(43,22,24,.24);border-radius:4px;overflow:hidden}
+.smile-chat[hidden]{display:none}
+.smile-chat-head{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;background:var(--wine,#2B1618);color:var(--porcelain,#F7F3EE);padding:1rem 1.1rem}
+.smile-chat-head strong{font-family:"Bodoni Moda",serif;font-weight:500;font-size:1.25rem;display:block}
+.smile-chat-head span{font-size:.78rem;opacity:.85;line-height:1.45;display:block;margin-top:.2rem}
+.smile-chat-close{background:transparent;border:1px solid rgba(247,243,238,.45);color:inherit;width:38px;height:38px;font-size:1.3rem;line-height:1;cursor:pointer;flex:none}
+.smile-chat-messages{overflow-y:auto;padding:1rem;display:grid;gap:.65rem;align-content:start;background:var(--porcelain,#F7F3EE);min-height:190px}
+.smile-msg{max-width:88%;padding:.7rem .85rem;line-height:1.55;font-size:.93rem;border:1px solid var(--sand,#D9C9BC);background:#fffdf9;color:var(--text,#22201D);white-space:pre-line}
+.smile-msg.is-user{justify-self:end;background:var(--linen,#EFE6DE);border-color:var(--bronze,#A67C47)}
+.smile-msg a{color:var(--bronze-deep,#7A5A2E);font-weight:600}
+.smile-chat-actions{display:flex;flex-wrap:wrap;gap:.45rem;padding:.75rem 1rem;border-top:1px solid var(--sand,#D9C9BC);background:#fffdf9}
+.smile-chat-actions button,.smile-chat-actions a{border:1px solid var(--bronze,#A67C47);background:transparent;color:var(--wine,#2B1618);padding:.42rem .7rem;font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;text-decoration:none;border-radius:999px}
+.smile-chat-actions button:hover,.smile-chat-actions a:hover{background:var(--linen,#EFE6DE)}
+.smile-chat-form{display:flex;gap:.5rem;padding:.8rem 1rem 1rem;background:#fffdf9}
+.smile-chat-form input{flex:1;min-width:0;min-height:48px;border:1px solid var(--sand,#D9C9BC);padding:.65rem .8rem;font:inherit;background:var(--porcelain,#F7F3EE);color:var(--text,#22201D)}
+.smile-chat-form button{min-height:48px;padding:.65rem 1rem;background:var(--wine,#2B1618);color:var(--porcelain,#F7F3EE);border:1px solid var(--wine,#2B1618);font:inherit;font-weight:600;cursor:pointer}
+.smile-chat-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media(max-width:768px){
+  .smile-contact{right:.7rem;bottom:calc(4.9rem + env(safe-area-inset-bottom))}
+  .smile-chat{width:calc(100vw - 1.4rem);max-height:calc(100dvh - 9.5rem)}
+  .smile-whatsapp span,.smile-chat-toggle span{display:none}
+  .smile-whatsapp,.smile-chat-toggle{width:52px;height:52px;padding:0;justify-content:center}
+}
+@media(prefers-reduced-motion:no-preference){
+  .smile-chat{animation:smile-chat-in .22s ease-out}
+  @keyframes smile-chat-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+}
+@media print{.smile-contact{display:none!important}}
+@media(max-width:768px){
+  /* WhatsApp já está na barra fixa; flutuante fica só o assistente, sem duplicar nem cobrir */
+  .smile-contact{right:.8rem;bottom:calc(5.4rem + env(safe-area-inset-bottom))}
+  .smile-whatsapp{display:none}
+  .smile-chat-toggle{width:50px;height:50px}
+  .smile-chat-actions button,.smile-chat-actions a{min-height:44px;display:inline-flex;align-items:center}
+  .smile-chat-close{width:44px;height:44px}
+}

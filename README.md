@@ -1,0 +1,162 @@
+# Clínica Smile — Luxury Dental & Aesthetic Institute
+
+Plataforma web completa em **PHP 8.2+ (MVC + PDO)** composta por **Site Institucional Público**, **Painel Administrativo (Smile Management)** e **área do cliente Minha Consulta**, entregues **sem senha para avaliação** (acesso demonstrativo aberto, dados fictícios).
+
+> **AMBIENTE DEMONSTRATIVO — TODOS OS DADOS SÃO FICTÍCIOS.**
+
+---
+
+## 1. Arquitetura e Organização
+
+```text
+clinica-smile/
+├── config/                 # Configurações de aplicação, banco e rotas
+├── database/
+│   ├── migrations/         # Schemas relacionais SQLite e MySQL
+│   └── seeds/              # Massa de dados demonstrativos coerentes
+├── public/                 # DocumentRoot público (index.php, .htaccess, assets)
+├── scripts/                # Utilitários CLI (migrate.php, reset_demo.php)
+├── src/
+│   ├── Core/               # Router, Request, Response, Database, View, Csrf, Validator
+│   ├── Models/             # Modelos PDO com consultas preparadas
+│   ├── Services/           # Regras de negócio (Agenda, Solicitações, Financeiro, Dashboard)
+│   └── Controllers/        # SiteController, ApiController e Admin/*
+├── storage/logs/           # Logs internos fora da área pública
+├── tests/                  # Suíte automatizada E2E (tests/run_tests.php)
+└── views/                  # Templates públicos, administrativos e parciais
+```
+
+---
+
+## 2. Requisitos Mínimos de Servidor
+
+- **PHP 8.2+** (testado em **PHP 8.4.28**)
+- Extensões PHP habilitadas:
+  - `PDO` + `pdo_sqlite` (padrão zero-config) e/ou `pdo_mysql` (produção MySQL)
+  - `json`, `session`, `pcre`, `filter`
+- Servidor Web compatível:
+  - **Apache 2.4+** com `mod_rewrite` habilitado (`public/.htaccess` incluso)
+  - **Nginx** com PHP-FPM (`nginx.conf.example` incluso)
+  - Ou servidor embutido do PHP para validação local
+
+---
+
+## 3. Execução Local Rápida (SQLite)
+
+1. Inicialize/reinicie o banco demonstrativo (opcional, pois a aplicação também inicializa automaticamente no primeiro acesso):
+   ```bash
+   php scripts/migrate.php
+   ```
+2. Suba o servidor apontando o DocumentRoot para `public/`:
+   ```bash
+   php -S 127.0.0.1:8080 -t public
+   ```
+3. Acesse:
+   - Site Institucional: `http://127.0.0.1:8080/`
+   - Agendamento Público: `http://127.0.0.1:8080/agendamento`
+   - Painel Smile Management (abre direto, sem senha): `http://127.0.0.1:8080/admin`
+   - Área do cliente Minha Consulta: `http://127.0.0.1:8080/minha-consulta`
+   - Demonstração da área do cliente em 1 clique, sem código: `http://127.0.0.1:8080/minha-consulta/demonstracao`
+
+## Acesso sem senha para avaliação
+
+**O professor não precisa de senha nem código para analisar o sistema.**
+
+- Site público: aberto.
+- Painel administrativo: `GET /admin` abre direto, com acesso total
+  demonstrativo (agenda, pacientes, profissionais, procedimentos,
+  solicitações, finanças e caixa). `/admin/login` apenas redireciona para
+  `/admin`; sair do painel não bloqueia o retorno.
+- Minha Consulta: o botão **“Ver demonstração da área do cliente — sem
+  código”** (ou a rota `/minha-consulta/demonstracao`) entra direto na
+  consulta fictícia de Clara Bittencourt. O fluxo real do cliente, com
+  código de acompanhamento + telefone/e-mail, continua disponível abaixo
+  do botão.
+
+Isso é controlado por `DEMO_OPEN_ACCESS=true` (padrão em
+`config/app.php` e `.env.example`).
+
+> **Segurança:** acesso aberto é somente para demonstração/avaliação com
+> dados fictícios. **Em produção, defina `DEMO_OPEN_ACCESS=false` no
+> `.env`** para religar o login do painel (perfis Gestor total e Avaliador
+> somente leitura, cujas senhas são definidas só por variáveis de
+> ambiente) e exigir código+telefone na área do cliente. Nunca publique
+> dados reais com o acesso aberto ligado.
+
+## Fluxo de caixa (como ler)
+
+Em **Financeiro** cada contrato mostra, lado a lado: **valor total** do procedimento,
+**sinal / já pago** (entrada + parcelas recebidas) e **falta** (saldo até quitar),
+com status **Pendente**, **Sinal pago** ou **Quitado**. As entradas do caixa nascem
+automaticamente dos pagamentos registrados; despesas são lançadas manualmente.
+
+## Área do cliente — Minha Consulta
+
+Ao enviar a solicitação em `/agendamento`, o cliente recebe um **código de
+acompanhamento** (ex.: `SMILE-8K4P2QX7`). Em `/minha-consulta`, com esse código
++ telefone ou e-mail do cadastro, ele vê somente os próprios dados:
+procedimento, data, horário, especialista, status, valor total, sinal/já pago,
+quanto falta e histórico de pagamentos. Não há pagamento online: os valores
+são registrados pela clínica no painel e refletidos na área do cliente.
+
+Logado, a área funciona como **confirmação**: selo de status, resumo do que
+está marcado, linha do tempo (Solicitado → Confirmado → Sinal registrado →
+Consulta), botão **Adicionar à agenda** (arquivo `.ics`) e **Imprimir
+confirmação**.
+
+No cantinho de todo o site ficam o **botão de WhatsApp** e o **Assistente
+Smile** (assistente virtual demonstrativo, respostas locais sem API externa —
+não é atendimento ao vivo). Logado na Minha Consulta, o assistente responde
+com o que está marcado e quanto falta, só com os dados do próprio cliente, e
+o WhatsApp abre com mensagem já identificada pelo código de acompanhamento.
+O número exibido é demonstrativo; para trocar pelo real, edite **um único
+lugar**: `clinic.whatsapp` e `clinic.whatsapp_number` em `config/app.php`
+(rodapé, contato, botão flutuante e assistente leem de lá).
+
+Cliente demonstrativo (dados fictícios) para apresentação: use o botão
+**“Ver demonstração da área do cliente — sem código”** em
+`/minha-consulta` (Clara Bittencourt, facetas, sinal pago e saldo
+restante). O código `SMILE-DEMO2026` + telefone `(11) 99812-3002`
+continuam válidos apenas para demonstrar o fluxo real do cliente.
+
+Para restaurar os dados demonstrativos originais a qualquer momento:
+```bash
+php scripts/reset_demo.php
+```
+
+---
+
+## 4. Preparação para Publicação em Produção (MySQL / Hospedagem PHP)
+
+1. Copie `.env.example` para `.env` na raiz do projeto (fora de `public/`) e **desligue o acesso aberto**:
+   ```ini
+   DEMO_OPEN_ACCESS=false
+   APP_ENV=production
+   APP_DEBUG=false
+   APP_URL=https://seu-dominio-real.com
+
+   DB_DRIVER=mysql
+   DB_HOST=127.0.0.1
+   DB_PORT=3306
+   DB_DATABASE=clinica_smile
+   DB_USERNAME=usuario_db
+   DB_PASSWORD=senha_forte
+   DB_CHARSET=utf8mb4
+   ```
+2. Importe o schema MySQL `database/migrations/001_schema_mysql.sql` no banco de dados criado e execute:
+   ```bash
+   php scripts/migrate.php
+   ```
+3. Configure o **DocumentRoot** do domínio para a pasta `public/` (garantindo que `src/`, `config/`, `database/`, `storage/` e `.env` permaneçam inacessíveis via HTTP).
+4. Verifique permissões de escrita em `storage/logs/` (e em `database/` caso utilize SQLite em produção).
+5. Em Apache, certifique-se de que `AllowOverride All` está ativo para que `public/.htaccess` processe as URLs amigáveis e bloqueie arquivos sensíveis. Em Nginx, utilize `nginx.conf.example` como base.
+
+---
+
+## 5. Suíte de Testes Automatizados
+
+Execute os testes integrados de ponta a ponta (cobrindo rotas GET, CSRF, CRUD de pacientes, exclusão controlada, profissionais, procedimentos, API de horários, solicitação pública, aprovação, bloqueio de conflito, reagendamento, cancelamento, contratos com pagamento parcial, despesas, dashboard e exportação CSV):
+
+```bash
+php tests/run_tests.php
+```
