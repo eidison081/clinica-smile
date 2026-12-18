@@ -8,10 +8,22 @@ use App\Core\Database;
 
 final class DashboardService
 {
+    /**
+     * Indicadores do período. "Hoje"/"agora" são sempre no fuso da
+     * clínica (config/app.php: America/Sao_Paulo), nunca no fuso do
+     * servidor — mesmo quando chamado fora do boot web.
+     *
+     * Contagens: appointments_today = consultas de hoje exceto canceladas;
+     * confirmed/pending_appointments/cancelled/completed/no_show são do
+     * período; pending_requests_count é a fila atual do site (sem recorte
+     * de período) e pending_count soma pendentes do período + essa fila.
+     */
     public static function overview(string $startDate, string $endDate): array
     {
         $pdo = Database::pdo();
-        $today = date('Y-m-d');
+        $now = ScheduleService::now();
+        $today = $now->format('Y-m-d');
+        $nowTime = $now->format('H:i');
 
         // Contracted revenue in period (excluding cancelled)
         $stmt = $pdo->prepare(
@@ -77,7 +89,7 @@ final class DashboardService
 
         // 6-month financial evolution (actual received vs paid expenses)
         $months = [];
-        $baseMonth = new \DateTimeImmutable(date('Y-m-01'));
+        $baseMonth = $now->modify('first day of this month')->setTime(0, 0);
         for ($i = 5; $i >= 0; $i--) {
             $mStart = $baseMonth->modify("-{$i} months");
             $mEnd = $mStart->modify('last day of this month');
@@ -112,18 +124,22 @@ final class DashboardService
         $stmt->execute([$startDate, $endDate]);
         $topProcedures = $stmt->fetchAll();
 
-        // Upcoming appointments (from today onwards)
+        // Upcoming appointments: pending/confirmed de hoje em diante,
+        // sem horários já passados de hoje (início estritamente depois
+        // do minuto atual no fuso da clínica).
         $stmt = $pdo->prepare(
             "SELECT a.*, p.name AS patient_name, prof.name AS professional_name, prof.accent_color AS professional_color, pr.name AS procedure_name
              FROM appointments a
              INNER JOIN patients p ON p.id = a.patient_id
              INNER JOIN professionals prof ON prof.id = a.professional_id
              INNER JOIN procedures pr ON pr.id = a.procedure_id
-             WHERE a.appointment_date >= ? AND a.status IN ('confirmed', 'pending')
+             WHERE a.status IN ('confirmed', 'pending')
+               AND (a.appointment_date > ?
+                    OR (a.appointment_date = ? AND substr(a.start_time, 1, 5) > ?))
              ORDER BY a.appointment_date ASC, a.start_time ASC
              LIMIT 6"
         );
-        $stmt->execute([$today]);
+        $stmt->execute([$today, $today, $nowTime]);
         $upcoming = $stmt->fetchAll();
 
         return [
@@ -142,6 +158,7 @@ final class DashboardService
             'pending_requests_count' => $pendingRequests,
             'cancelled_count' => $statusMap['cancelled'],
             'completed_count' => $statusMap['completed'],
+            'no_show_count' => $statusMap['no_show'],
             'new_patients' => $newPatients,
             'attendance_rate' => $attendanceRate,
             'monthly_evolution' => $months,

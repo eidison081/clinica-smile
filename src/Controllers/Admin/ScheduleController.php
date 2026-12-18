@@ -136,17 +136,36 @@ final class ScheduleController
     public function updateStatus(Request $request, array $params): Response
     {
         $id = (int) ($params['id'] ?? 0);
-        $status = (string) $request->input('status', '');
-        $allowed = ['pending', 'confirmed', 'completed', 'cancelled', 'no_show'];
-
-        if (!in_array($status, $allowed, true) || !Appointment::find($id)) {
-            Session::flash('error', 'Operação de status inválida.');
-            return Response::redirect('/admin/agenda');
+        $status = trim((string) $request->input('status', ''));
+        // Reativação é sempre explícita: reactivate=1 (ou action=reactivate,
+        // ou status=reactivate) junto do destino pendente/confirmado.
+        // Sem isso, concluído/cancelado/ausência nunca voltam direto.
+        $reactivate = in_array(
+            strtolower(trim((string) $request->input('reactivate', ''))),
+            ['1', 'true', 'on', 'yes', 'sim'],
+            true
+        ) || strtolower(trim((string) $request->input('action', ''))) === 'reactivate';
+        if ($status === 'reactivate') {
+            $reactivate = true;
+            $status = 'confirmed';
+        } elseif ($status === '' && $reactivate) {
+            $status = 'confirmed';
         }
 
-        Appointment::updateStatus($id, $status);
-        Session::flash('success', 'Status do agendamento atualizado para ' . status_label($status) . '.');
-        return Response::redirect($request->input('redirect_to') ?: '/admin/agenda');
+        $res = ScheduleService::transitionAppointmentStatus($id, $status, $reactivate);
+        $redirect = $request->input('redirect_to') ?: '/admin/agenda';
+        if (!$res['ok']) {
+            Session::flash('error', $res['error']);
+            return Response::redirect($redirect);
+        }
+
+        Session::flash(
+            'success',
+            ($res['reactivated'] ?? false)
+                ? 'Agendamento reativado como ' . status_label($status) . ', com a agenda revalidada.'
+                : 'Status do agendamento atualizado para ' . status_label($status) . '.'
+        );
+        return Response::redirect($redirect);
     }
 
     public function reschedule(Request $request, array $params): Response
@@ -198,7 +217,12 @@ final class ScheduleController
             return Response::redirect('/admin/agenda');
         }
 
-        ScheduleBlock::create($data);
+        $res = ScheduleService::createBlock($data);
+        if (!$res['ok']) {
+            Session::flash('error', $res['error']);
+            return Response::redirect('/admin/agenda?date=' . urlencode((string) $data['block_date']));
+        }
+
         Session::flash('success', 'Bloqueio de horário registrado na agenda.');
         return Response::redirect('/admin/agenda?date=' . urlencode((string) $data['block_date']));
     }
@@ -206,7 +230,12 @@ final class ScheduleController
     public function destroyBlock(Request $request, array $params): Response
     {
         $id = (int) ($params['id'] ?? 0);
-        ScheduleBlock::delete($id);
+        $res = ScheduleService::deleteBlock($id);
+        if (!$res['ok']) {
+            Session::flash('error', $res['error']);
+            return Response::redirect('/admin/agenda');
+        }
+
         Session::flash('success', 'Bloqueio removido.');
         return Response::redirect('/admin/agenda');
     }

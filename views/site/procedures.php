@@ -51,7 +51,7 @@
                 $procPhotos=['proc-avaliacao.jpg','proc-limpeza.jpg','proc-clareamento.jpg','proc-facetas.jpg','proc-aparelho.jpg','proc-implante.jpg','proc-botox.jpg','proc-carie.jpg'];
                 foreach ($procedures as $idx => $proc): ?>
                     <article class="procedure-card reveal">
-                        <div class="procedure-card-image proc-card-img"><img src="<?= asset('img/' . ($procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$idx % count($procPhotos)])) ?>" alt="Imagem ilustrativa de <?= e(mb_strtolower($proc['name'])) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
+                        <div class="procedure-card-image proc-card-img"><img src="<?= asset('img/' . ($procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$idx % count($procPhotos)])) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
 
                         <div class="procedure-card-content">
                             <span class="eyebrow"><?= e($proc['category_name']) ?></span>

@@ -160,6 +160,60 @@ final class Patient
         return $matches === [] ? null : reset($matches);
     }
 
+    /**
+     * Outro paciente (id != $excludeId) com o mesmo e-mail normalizado
+     * (sem espaços, minúsculo), ou null. E-mail é o identificador forte
+     * do cadastro: duplicidade aqui bloqueia cadastro/edição no CRUD.
+     */
+    public static function findDuplicateByEmail(?string $email, ?int $excludeId = null): ?array
+    {
+        $emailNorm = self::normalizeEmail($email);
+        if ($emailNorm === '') {
+            return null;
+        }
+        $sql = 'SELECT * FROM patients WHERE LOWER(TRIM(email)) = ?';
+        $params = [$emailNorm];
+        if ($excludeId !== null) {
+            $sql .= ' AND id <> ?';
+            $params[] = $excludeId;
+        }
+        $stmt = Database::pdo()->prepare($sql . ' ORDER BY id ASC LIMIT 1');
+        $stmt->execute($params);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    /**
+     * Outro paciente (id != $excludeId) com o mesmo telefone normalizado
+     * (só dígitos, sem DDI 55/zero de tronco), ou null. Telefone NÃO é
+     * único rígido — família pode compartilhar o número — então isto é
+     * só aviso de possível duplicidade, nunca bloqueio por si só.
+     */
+    public static function findDuplicateByPhone(?string $phone, ?int $excludeId = null): ?array
+    {
+        $phoneNorm = self::normalizePhone($phone);
+        if (strlen($phoneNorm) < 8) {
+            return null;
+        }
+        // Candidatos com os mesmos dígitos ignorando formatação gravada
+        // (espaço, hífen, parênteses, +, ponto); conferência fina em PHP.
+        $digitsOnly = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '')";
+        $sql = "SELECT * FROM patients WHERE {$digitsOnly} LIKE ?";
+        $params = ['%' . $phoneNorm . '%'];
+        if ($excludeId !== null) {
+            $sql .= ' AND id <> ?';
+            $params[] = $excludeId;
+        }
+        $stmt = Database::pdo()->prepare($sql . ' ORDER BY id ASC');
+        $stmt->execute($params);
+        foreach ($stmt->fetchAll() as $row) {
+            if (self::normalizePhone($row['phone'] ?? '') === $phoneNorm) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
     public static function create(array $data): int
     {
         $stmt = Database::pdo()->prepare(

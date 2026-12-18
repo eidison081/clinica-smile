@@ -4,7 +4,15 @@
 -- tabela é reconstruída preservando todos os dados e ids. As FKs de
 -- outras tabelas referenciam "patients" pelo nome e voltam a resolver
 -- para a nova tabela após o RENAME.
+-- A reconstrução inteira roda numa única transação: se algo falhar no
+-- meio (inclusive entre o DROP e o RENAME), o rollback mantém a
+-- tabela patients original intacta — nunca fica tabela removida.
+-- Convenção do runner (Database::runMigrations): arquivo que abre a
+-- própria transação com BEGIN é executado como está, sem transação
+-- externa, para o PRAGMA valer antes do BEGIN.
 PRAGMA foreign_keys = OFF;
+
+BEGIN IMMEDIATE;
 
 DROP TABLE IF EXISTS patients_birth_date_nullable_new;
 
@@ -26,5 +34,7 @@ SELECT id, name, birth_date, phone, email, notes, status, created_at, updated_at
 DROP TABLE patients;
 
 ALTER TABLE patients_birth_date_nullable_new RENAME TO patients;
+
+COMMIT;
 
 PRAGMA foreign_keys = ON;

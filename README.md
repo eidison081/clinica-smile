@@ -22,7 +22,7 @@ clinica-smile/
 │   ├── Services/           # Regras de negócio (Agenda, Solicitações, Financeiro, Dashboard)
 │   └── Controllers/        # SiteController, ApiController e Admin/*
 ├── storage/logs/           # Logs internos fora da área pública
-├── tests/                  # Suíte automatizada E2E (tests/run_tests.php)
+├── tests/                  # Suíte automatizada de integração (tests/run_tests.php)
 └── views/                  # Templates públicos, administrativos e parciais
 ```
 
@@ -34,6 +34,7 @@ clinica-smile/
 - Extensões PHP habilitadas:
   - `PDO` + `pdo_sqlite` (padrão zero-config) e/ou `pdo_mysql` (produção MySQL)
   - `json`, `session`, `pcre`, `filter`
+  - `mbstring` (declarada como `ext-mbstring` no `composer.json`; se a hospedagem não a tiver, os helpers de texto em `src/Core/Helpers.php` usam fallback UTF-8 seguro)
 - Servidor Web compatível:
   - **Apache 2.4+** com `mod_rewrite` habilitado (`public/.htaccess` incluso)
   - **Nginx** com PHP-FPM (`nginx.conf.example` incluso)
@@ -155,8 +156,18 @@ php scripts/reset_demo.php
 
 ## 5. Suíte de Testes Automatizados
 
-Execute os testes integrados de ponta a ponta (cobrindo rotas GET, CSRF, CRUD de pacientes, exclusão controlada, profissionais, procedimentos, API de horários, solicitação pública, aprovação, bloqueio de conflito, reagendamento, cancelamento, contratos com pagamento parcial, despesas, dashboard e exportação CSV):
+Execute os testes de integração (não são E2E de navegador) (cobrindo rotas GET, CSRF, CRUD de pacientes, exclusão controlada, profissionais, procedimentos, API de horários, solicitação pública, aprovação, bloqueio de conflito, reagendamento, cancelamento, contratos com pagamento parcial, despesas, dashboard e exportação CSV):
 
 ```bash
 php tests/run_tests.php
 ```
+
+
+### Última rodada de auditoria (18/12/2026)
+
+- Agenda: transições de status validadas no backend; concluído/cancelado/ausência só voltam por reativação explícita atômica com revalidação de disponibilidade; bloqueios não conflitam com consultas; reagendamento recusa atendimentos encerrados.
+- Reset da demonstração escolhe vaga real futura via `ScheduleService` (sem horário fixo).
+- Dashboard: próximos atendimentos sem horários passados (fuso America/Sao_Paulo).
+- Rate limit persistente (contato e Minha Consulta) com janelas atômicas SQLite/MySQL, identificadores em SHA-256; redirect CSRF só interno; duplicidade de pacientes tratada no CRUD; FK nas tabelas auxiliares da Minha Consulta; migrations com lock (flock/GET_LOCK) e recuperação de falha.
+- Dependência `ext-mbstring` declarada no `composer.json`, com helpers de fallback UTF-8.
+- Resultados reais: `php tests/run_tests.php` **127/127** (inclui concorrência com processos reais no SQLite); MySQL/MariaDB 10.11 local executado de verdade — migrations 001–005, seed, contato com rate limit concorrente (12 processos → 5 aceitos), transição/reativação e reset demo OK. Playwright (Chromium) nos fluxos home/contato/agendamento/painel/mensagens/agenda/Minha Consulta demo: 9/10; único erro de console foi Google Fonts via proxy do ambiente de teste, não da aplicação.

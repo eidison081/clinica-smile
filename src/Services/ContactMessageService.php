@@ -9,7 +9,8 @@ use App\Models\ContactMessage;
 
 /**
  * Recebimento (site público) e triagem (admin) das mensagens de contato.
- * Honeypot anti-spam + rate limit por IP/e-mail antes de persistir.
+ * Honeypot anti-spam + rate limit persistente por IP/e-mail
+ * (RateLimitService, janela fixa com upsert atômico) antes de persistir.
  */
 final class ContactMessageService
 {
@@ -49,13 +50,32 @@ final class ContactMessageService
             return ['ok' => false, 'error' => 'Mensagem muito longa. Resuma um pouco e tente novamente.'];
         }
 
-        // Conferir o limite e gravar na mesma transação (BEGIN IMMEDIATE no
-        // SQLite) para envios simultâneos não furarem o rate limit. Se já
-        // houver uma transação aberta, ela é respeitada.
+        // Rate limit persistente (rate_limit_windows): janela fixa por IP
+        // (5/10min) e por e-mail normalizado (10/60min), consumida com
+        // upsert atômico na mesma transação da gravação — envios
+        // simultâneos não furam o limite, e recusa/falha desfaz o consumo.
+        // Honeypot e erro de validação (acima) não consomem janela.
+        // Se já houver uma transação aberta, ela é respeitada.
+        if (!Database::inTransaction()) {
+            RateLimitService::ensureTable();
+        }
         $owned = Database::beginTransaction(true);
         try {
-            if (ContactMessage::countRecentByIp($ipAddress, self::RATE_LIMIT_IP_WINDOW_MINUTES) >= self::RATE_LIMIT_IP_MAX
-                || ContactMessage::countRecentByEmail($email, self::RATE_LIMIT_EMAIL_WINDOW_MINUTES) >= self::RATE_LIMIT_EMAIL_MAX) {
+            $allowed = RateLimitService::consume([
+                [
+                    'scope' => 'contact_ip',
+                    'identifier' => trim((string) $ipAddress),
+                    'max' => self::RATE_LIMIT_IP_MAX,
+                    'windowSeconds' => self::RATE_LIMIT_IP_WINDOW_MINUTES * 60,
+                ],
+                [
+                    'scope' => 'contact_email',
+                    'identifier' => $email,
+                    'max' => self::RATE_LIMIT_EMAIL_MAX,
+                    'windowSeconds' => self::RATE_LIMIT_EMAIL_WINDOW_MINUTES * 60,
+                ],
+            ]);
+            if (!$allowed) {
                 Database::rollBackTransaction($owned);
                 return [
                     'ok' => false,
