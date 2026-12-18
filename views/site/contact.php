@@ -43,6 +43,11 @@ $clinic = app_config('clinic');
                     <label for="contact-msg">Mensagem</label>
                     <textarea id="contact-msg" name="message" rows="5" class="field-control" required><?= e(old('message')) ?></textarea>
                 </div>
+                <?php // Honeypot anti-spam: invisível para pessoas, robôs tendem a preencher. ?>
+                <div aria-hidden="true" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;">
+                    <label for="contact-website">Não preencha este campo</label>
+                    <input id="contact-website" type="text" name="website" value="" tabindex="-1" autocomplete="off">
+                </div>
                 <button type="submit" class="btn btn-primary">Enviar mensagem</button>
             </form>
         </div>

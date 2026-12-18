@@ -148,14 +148,21 @@ final class ClientPortalService
             }
         }
 
-        $total = $contract ? (float) $contract['contracted_amount'] : null;
-        $paid = $contract ? (float) $contract['total_received'] : null;
-        $balance = ($total !== null && $paid !== null) ? max(0.0, $total - $paid) : null;
+        // Saldo em centavos, igual ao financeiro do admin: sem deriva
+        // de float nem tolerância escondendo centavo pendente.
+        $totalCents = $contract ? (int) round(((float) $contract['contracted_amount']) * 100) : null;
+        $paidCents = $contract ? (int) round(((float) $contract['total_received']) * 100) : null;
+        $balanceCents = ($totalCents !== null && $paidCents !== null)
+            ? max(0, $totalCents - $paidCents)
+            : null;
+        $total = $totalCents !== null ? round($totalCents / 100, 2) : null;
+        $paid = $paidCents !== null ? round($paidCents / 100, 2) : null;
+        $balance = $balanceCents !== null ? round($balanceCents / 100, 2) : null;
         $financialStatus = null;
         if ($contract) {
-            $financialStatus = $balance <= 0.005
+            $financialStatus = $balanceCents === 0
                 ? 'Quitado'
-                : ($paid > 0 ? 'Sinal pago' : 'Pendente');
+                : ($paidCents > 0 ? 'Sinal pago' : 'Pendente');
         }
 
         [$confirmationTitle, $confirmationText] = self::confirmation($status);
@@ -191,7 +198,7 @@ final class ClientPortalService
             'procedure_id' => (int) $row['procedure_id'],
             'professional_id' => $hasAppointment
                 ? ($row['appointment_professional_id'] ? (int) $row['appointment_professional_id'] : null)
-                : ($row['preferred_professional_id'] ?? null),
+                : ($row['preferred_professional_id'] ? (int) $row['preferred_professional_id'] : null),
             'patient_id' => !empty($row['patient_id']) ? (int) $row['patient_id'] : null,
             'appointment_id' => $hasAppointment ? (int) $row['appointment_id'] : null,
         ];

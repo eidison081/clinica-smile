@@ -96,8 +96,13 @@ foreach ($topProcs as $tp) {
     </div>
     <div class="kpi-card">
         <div class="kpi-label">Taxa de Comparecimento</div>
-        <div class="kpi-value is-gold tabular-nums"><?= number_format((float) $ov['attendance_rate'], 1, ',', '.') ?>%</div>
-        <div class="kpi-foot"><?= (int) $ov['completed_count'] ?> atendimentos concluídos</div>
+        <?php if (($ov['attendance_rate'] ?? null) === null): ?>
+            <div class="kpi-value is-gold">Sem dados</div>
+            <div class="kpi-foot">Sem atendimentos concluídos ou ausências no período</div>
+        <?php else: ?>
+            <div class="kpi-value is-gold tabular-nums"><?= number_format((float) $ov['attendance_rate'], 1, ',', '.') ?>%</div>
+            <div class="kpi-foot"><?= (int) $ov['completed_count'] ?> atendimentos concluídos</div>
+        <?php endif; ?>
     </div>
 </section>
 

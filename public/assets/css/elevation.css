@@ -333,3 +333,31 @@ section:has(> .site-container > h1) h1{font-size:clamp(2.4rem,4.6vw,4rem)}
   .section-header .btn{width:100%}
 }
 @media(max-width:768px){.proc-meta{flex-direction:column;align-items:flex-start;gap:.15rem}}
+
+/* ===== Auditoria frontend 2026-12-18: acessibilidade/responsivo (identidade preservada) ===== */
+img{max-width:100%}
+:focus-visible{outline:2px solid var(--bronze-deep,#7A5A2E);outline-offset:2px}
+.team-body h2{font-family:var(--font-display);font-size:1.35rem;font-weight:500;color:var(--wine);margin:0 0 .3rem}
+.team-meta{font-size:.8rem}
+.team-cta{display:inline-flex;align-items:center;min-height:44px;color:var(--bronze-deep);font-weight:600}
+/* Antes/depois: mesmo enquadramento nas duas imagens, aproximado do sorriso
+   para a diferença (contido x aberto) ler também em tela pequena.
+   Sem filtro de cor: a diferença é a da foto ilustrativa, nada é maquiado. */
+.ba-img{transform:scale(1.12) translateY(7%);transform-origin:50% 30%}
+.slot-btn[aria-pressed="true"]{background:var(--wine);color:var(--porcelain);border-color:var(--wine)}
+.booking-slots-container[aria-busy="true"]{opacity:.75}
+@media(max-width:768px){
+  .team-body h2{font-size:1.12rem;line-height:1.2}
+  .ba-chip{padding:.3rem .55rem;font-size:.62rem}
+  .ba-demo-badge{right:.6rem;bottom:3.9rem;font-size:.6rem;padding:.3rem .5rem}
+  .ba-slider figcaption{font-size:.72rem}
+}
+@media(max-width:420px){
+  /* 390px: uma coluna na página de equipe evita bio espremida em ~160px */
+  .team-page-grid{grid-template-columns:1fr}
+  .team-page-grid .team-photo{aspect-ratio:4/3}
+  .team-page-grid .team-photo img{object-position:center 22%}
+}
+@media(prefers-reduced-motion:reduce){
+  .team-card,.reveal,.cascade-item{transition:none!important;animation:none!important}
+}

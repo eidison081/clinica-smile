@@ -127,3 +127,17 @@ body,.admin-body{background:#F7F3EE;color:#22201D;font-family:var(--font-sans)}
   .period-form input,.period-form select{min-height:44px}
   .data-table th,.data-table td{padding:.65rem .7rem}
 }
+
+/* ===== Auditoria frontend 2026-12-18: modal/responsivo (identidade preservada) ===== */
+.modal-backdrop{padding:1rem}
+.modal-card{width:min(640px,100%);max-height:calc(100dvh - 2rem);overflow-y:auto;overscroll-behavior:contain}
+.modal-backdrop :focus-visible{outline:2px solid #A67C47;outline-offset:2px}
+@media(max-width:768px){
+  .modal-backdrop{padding:.6rem}
+  .modal-card{max-height:calc(100dvh - 1.2rem)}
+  .modal-card .btn,.modal-card button{min-height:44px}
+  .modal-card input,.modal-card select,.modal-card textarea{font-size:1rem}
+}
+@media(prefers-reduced-motion:reduce){
+  .modal-backdrop,.modal-card{transition:none!important;animation:none!important}
+}

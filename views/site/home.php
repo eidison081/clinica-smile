@@ -1,6 +1,23 @@
 <?php
-$teamPhotos = [1=>'team-05.jpg',2=>'team-01.jpg',3=>'team-04.jpg',4=>'team-02.jpg',5=>'team-03.jpg'];
+// Foto por slug estável (parte local do e-mail do seed), conferida visualmente
+// quanto ao gênero da pessoa retratada — não depende do ID no banco:
+// team-01 mulher, team-02 homem, team-03 homem, team-04 mulher, team-05 mulher.
+$teamPhotosBySlug = [
+    'helena.vasconcelos' => 'team-04.jpg',
+    'henrique.alencastro' => 'team-03.jpg',
+    'camila.montenegro' => 'team-01.jpg',
+    'rafael.nogueira' => 'team-02.jpg',
+    'beatriz.monteiro' => 'team-05.jpg',
+];
 $teamDims = ['team-01.jpg'=>[1000,1333],'team-02.jpg'=>[1000,1333],'team-03.jpg'=>[1000,1333],'team-04.jpg'=>[1000,1333],'team-05.jpg'=>[1344,1792]];
+$teamPhotoFor = static function (array $prof) use ($teamPhotosBySlug): string {
+    $slug = strtolower(strtok((string) ($prof['email'] ?? ''), '@') ?: '');
+    if (isset($teamPhotosBySlug[$slug])) {
+        return $teamPhotosBySlug[$slug];
+    }
+    // Profissional fora do seed: fallback coerente com o tratamento (Dra./Dr.).
+    return preg_match('/^Dr\./u', (string) ($prof['name'] ?? '')) ? 'team-03.jpg' : 'team-01.jpg';
+};
 // Foto editorial por slug do procedimento (fallback rotativo p/ slugs novos)
 $procPhotoBySlug = [
     'avaliacao-odontologica'=>'proc-avaliacao.jpg','limpeza'=>'proc-limpeza.jpg','restauracoes'=>'proc-carie.jpg',
@@ -9,6 +26,8 @@ $procPhotoBySlug = [
     'implantes'=>'proc-implante.jpg','harmonizacao-facial'=>'proc-botox.jpg','toxina-botulinica-botox'=>'proc-botox.jpg',
 ];
 $procPhotos = ['proc-avaliacao.jpg','proc-limpeza.jpg','proc-clareamento.jpg','proc-facetas.jpg','proc-aparelho.jpg','proc-implante.jpg'];
+// Dimensões reais dos arquivos (sorriso-detalhe é quadrado, os proc-* são 3:2)
+$procDims = ['sorriso-detalhe.jpg'=>[1600,1600]];
 // Grade editorial de procedimentos: IDs reais do banco demo/seed
 // (6 aparelho fixo, 2 limpeza, 10 clareamento, 9 facetas, 17 botox/HOF,
 //  4 extrações, 3 restaurações/cárie, 11 implantes)
@@ -35,13 +54,13 @@ $photoGrid = [
       </div>
       <div class="hero-proof">
         <div class="hero-proof-dots" aria-hidden="true">
-          <img src="<?= asset('img/team-05.jpg') ?>" alt="" width="1344" height="1792"><img src="<?= asset('img/team-01.jpg') ?>" alt="" width="1000" height="1333"><img src="<?= asset('img/team-04.jpg') ?>" alt="" width="1000" height="1333">
+          <img src="<?= asset('img/team-04.jpg') ?>" alt="" width="1000" height="1333" decoding="async"><img src="<?= asset('img/team-02.jpg') ?>" alt="" width="1000" height="1333" decoding="async"><img src="<?= asset('img/team-01.jpg') ?>" alt="" width="1000" height="1333" decoding="async">
         </div>
         <span><strong>5 especialistas</strong> · atendimento privativo, um paciente por vez</span>
       </div>
     </div>
     <div class="hero-visual">
-      <div class="hero-visual-main"><img src="<?= asset('img/hero-rosto.jpg') ?>" alt="Dentista de jaleco sorrindo em consultório odontológico da Clínica Smile" width="1408" height="1760" fetchpriority="high"></div>
+      <div class="hero-visual-main"><img src="<?= asset('img/hero-rosto.jpg') ?>" alt="Dentista de jaleco sorrindo em consultório odontológico da Clínica Smile" width="1408" height="1760" fetchpriority="high" decoding="async"></div>
       <div class="hero-badge">Avaliação individual</div>
     </div>
   </div>
@@ -90,8 +109,8 @@ $photoGrid = [
     </div>
     <div class="ba-layout">
       <figure class="ba-slider reveal" data-ba-slider style="--ba-pos:50%">
-        <img class="ba-img ba-img-after" src="<?= asset('img/antes-depois-depois.jpg') ?>" alt="Depois — imagem demonstrativa/ilustrativa de sorriso após planejamento estético" width="960" height="1200" loading="lazy" decoding="async">
-        <img class="ba-img ba-img-before" src="<?= asset('img/antes-depois-antes.jpg') ?>" alt="Antes — imagem demonstrativa/ilustrativa de sorriso antes do planejamento estético" width="960" height="1200" loading="lazy" decoding="async">
+        <img class="ba-img ba-img-after" src="<?= asset('img/antes-depois-depois.jpg') ?>" alt="Depois, imagem demonstrativa/ilustrativa: a mesma modelo com sorriso aberto, mostrando os dentes" width="960" height="1200" loading="lazy" decoding="async">
+        <img class="ba-img ba-img-before" src="<?= asset('img/antes-depois-antes.jpg') ?>" alt="Antes, imagem demonstrativa/ilustrativa: a mesma modelo com sorriso contido, sem mostrar os dentes" width="960" height="1200" loading="lazy" decoding="async">
         <span class="ba-chip ba-chip-before" aria-hidden="true">Antes</span>
         <span class="ba-chip ba-chip-after" aria-hidden="true">Depois</span>
         <span class="ba-handle" aria-hidden="true"></span>
@@ -122,7 +141,7 @@ $photoGrid = [
     <div class="proc-grid">
       <?php foreach (array_slice($featuredProcedures, 0, 6) as $i => $proc): ?>
       <article class="proc-card reveal">
-        <div class="proc-card-img"><img src="<?= asset('img/' . ($procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$i % count($procPhotos)])) ?>" alt="Imagem ilustrativa de <?= e(mb_strtolower($proc['name'])) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
+        <?php $procFile = $procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$i % count($procPhotos)]; [$pw, $ph] = $procDims[$procFile] ?? [1200, 800]; ?><div class="proc-card-img"><img src="<?= asset('img/' . $procFile) ?>" alt="Imagem ilustrativa de <?= e(mb_strtolower($proc['name'])) ?>" width="<?= $pw ?>" height="<?= $ph ?>" loading="lazy" decoding="async"></div>
         <div class="proc-card-body">
           <span class="eyebrow"><?= e($proc['category_name'] ?? 'Protocolo Smile') ?></span>
           <h3><?= e($proc['name']) ?></h3>
@@ -164,7 +183,7 @@ $photoGrid = [
     <div class="team-grid">
       <?php foreach ($professionals as $prof): ?>
       <article class="team-card reveal">
-        <?php $teamFile = $teamPhotos[(int)$prof['id']] ?? 'team-03.jpg'; [$tw, $th] = $teamDims[$teamFile] ?? [1000, 1333]; ?><div class="team-photo"><img src="<?= asset('img/' . $teamFile) ?>" alt="Retrato de <?= e($prof['name']) ?>" width="<?= $tw ?>" height="<?= $th ?>" loading="lazy" decoding="async"></div>
+        <?php $teamFile = $teamPhotoFor($prof); [$tw, $th] = $teamDims[$teamFile] ?? [1000, 1333]; ?><div class="team-photo"><img src="<?= asset('img/' . $teamFile) ?>" alt="Retrato ilustrativo de <?= e($prof['name']) ?>, <?= e($prof['title']) ?>" width="<?= $tw ?>" height="<?= $th ?>" loading="lazy" decoding="async"></div>
         <div class="team-body"><span class="team-role"><?= e($prof['title']) ?></span><h3><?= e($prof['name']) ?></h3></div>
       </article>
       <?php endforeach; ?>

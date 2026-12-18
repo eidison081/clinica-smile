@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Controllers\Admin\AuthController;
 use App\Controllers\Admin\DashboardController;
 use App\Controllers\Admin\FinancialController;
+use App\Controllers\Admin\MessageController;
 use App\Controllers\Admin\PatientController;
 use App\Controllers\Admin\ProcedureController;
 use App\Controllers\Admin\ProfessionalController;
@@ -83,6 +84,13 @@ return static function (Router $router): void {
     $router->get('/admin/solicitacoes', [RequestController::class, 'index']);
     $router->post('/admin/solicitacoes/{id}/aprovar', [RequestController::class, 'approve']);
     $router->post('/admin/solicitacoes/{id}/recusar', [RequestController::class, 'reject']);
+
+    // Mensagens de Contato (formulário público persistido)
+    $router->get('/admin/mensagens', [MessageController::class, 'index']);
+    $router->post('/admin/mensagens/{id}/status', [MessageController::class, 'updateStatus']);
+    $router->post('/admin/mensagens/{id}/lida', [MessageController::class, 'markRead']);
+    $router->post('/admin/mensagens/{id}/respondida', [MessageController::class, 'markReplied']);
+    $router->post('/admin/mensagens/{id}/arquivada', [MessageController::class, 'markArchived']);
 
     // Financeiro & Relatórios
     $router->get('/admin/financeiro', [FinancialController::class, 'index']);

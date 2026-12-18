@@ -28,7 +28,10 @@ final class ClientController
     {
         $details = $this->currentDetails();
         $rescheduleDate = (string) $request->query('remarcar_data', '');
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $rescheduleDate)) {
+        $parsedDate = \DateTimeImmutable::createFromFormat('Y-m-d', $rescheduleDate);
+        if ($parsedDate === false || $parsedDate->format('Y-m-d') !== $rescheduleDate
+            || $rescheduleDate < date('Y-m-d')
+            || $rescheduleDate > date('Y-m-d', strtotime('+60 days'))) {
             $rescheduleDate = date('Y-m-d', strtotime('+1 day'));
         }
         $rescheduleSlots = $details ? ClientAreaService::rescheduleOptions($details, $rescheduleDate) : [];
@@ -61,7 +64,12 @@ final class ClientController
             Session::flash('error', 'Consulta demonstrativa não encontrada. Restaure os dados demo e tente novamente.');
             return Response::redirect('/minha-consulta');
         }
-        ClientAreaService::restoreDemo($requestId);
+        try {
+            ClientAreaService::restoreDemo($requestId);
+        } catch (\Throwable) {
+            Session::flash('error', 'Não foi possível restaurar a consulta demonstrativa. Tente novamente.');
+            return Response::redirect('/minha-consulta');
+        }
         Session::start();
         if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
@@ -116,7 +124,11 @@ final class ClientController
         if ($details instanceof Response) {
             return $details;
         }
-        $ok = ClientAreaService::approveStep((int) $details['request_id'], (int) ($params['id'] ?? 0));
+        try {
+            $ok = ClientAreaService::approveStep((int) $details['request_id'], (int) ($params['id'] ?? 0));
+        } catch (\Throwable) {
+            $ok = false;
+        }
         Session::flash($ok ? 'success' : 'error', $ok
             ? 'Etapa aprovada e registrada no seu plano de tratamento.'
             : 'Esta etapa já estava aprovada ou não foi encontrada.');
@@ -131,8 +143,12 @@ final class ClientController
             return $details;
         }
         $items = $request->input('items', []);
-        ClientAreaService::saveChecklist((int) $details['request_id'], is_array($items) ? $items : []);
-        Session::flash('success', 'Preparação atualizada. Bom atendimento!');
+        try {
+            ClientAreaService::saveChecklist((int) $details['request_id'], is_array($items) ? $items : []);
+            Session::flash('success', 'Preparação atualizada. Bom atendimento!');
+        } catch (\Throwable) {
+            Session::flash('error', 'Não foi possível salvar a preparação. Tente novamente.');
+        }
         return Response::redirect('/minha-consulta#preparacao');
     }
 
@@ -143,11 +159,15 @@ final class ClientController
         if ($details instanceof Response) {
             return $details;
         }
-        $result = ClientAreaService::reschedule(
-            $details,
-            (string) $request->input('date', ''),
-            (string) $request->input('time', '')
-        );
+        try {
+            $result = ClientAreaService::reschedule(
+                $details,
+                (string) $request->input('date', ''),
+                (string) $request->input('time', '')
+            );
+        } catch (\Throwable) {
+            $result = ['ok' => false, 'error' => 'Não foi possível remarcar agora. Tente novamente ou fale com a clínica pelo WhatsApp.'];
+        }
         Session::flash($result['ok'] ? 'success' : 'error', $result['ok']
             ? 'Consulta remarcada com sucesso. Confira a nova data na confirmação acima.'
             : ($result['error'] ?? 'Não foi possível remarcar.'));
@@ -161,7 +181,11 @@ final class ClientController
         if ($details instanceof Response) {
             return $details;
         }
-        $result = ClientAreaService::cancel($details);
+        try {
+            $result = ClientAreaService::cancel($details);
+        } catch (\Throwable) {
+            $result = ['ok' => false, 'error' => 'Não foi possível cancelar agora. Tente novamente ou fale com a clínica pelo WhatsApp.'];
+        }
         Session::flash($result['ok'] ? 'success' : 'error', $result['ok']
             ? 'Consulta cancelada. Se quiser, fale com a clínica pelo WhatsApp para um novo horário.'
             : ($result['error'] ?? 'Não foi possível cancelar.'));
@@ -175,11 +199,15 @@ final class ClientController
         if ($details instanceof Response) {
             return $details;
         }
-        $ok = ClientAreaService::addReview(
-            (int) $details['request_id'],
-            (int) $request->input('rating', 0),
-            (string) $request->input('comment', '')
-        );
+        try {
+            $ok = ClientAreaService::addReview(
+                (int) $details['request_id'],
+                (int) $request->input('rating', 0),
+                (string) $request->input('comment', '')
+            );
+        } catch (\Throwable) {
+            $ok = false;
+        }
         Session::flash($ok ? 'success' : 'error', $ok
             ? 'Obrigado pela avaliação! Ela ficou registrada no seu histórico.'
             : 'Escolha uma nota de 1 a 5 para avaliar.');

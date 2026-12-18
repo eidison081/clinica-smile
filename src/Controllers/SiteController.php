@@ -14,6 +14,7 @@ use App\Models\ProcedureCategory;
 use App\Models\Professional;
 use App\Models\Specialty;
 use App\Services\AppointmentRequestService;
+use App\Services\ContactMessageService;
 
 final class SiteController
 {
@@ -110,12 +111,28 @@ final class SiteController
     {
         $v = (new Validator())
             ->required('name', $request->input('name'), 'Nome')
+            ->maxLen('name', $request->input('name'), 150, 'Nome')
             ->email('email', $request->input('email'))
             ->required('email', $request->input('email'), 'E-mail')
-            ->required('message', $request->input('message'), 'Mensagem');
+            ->maxLen('phone', $request->input('phone'), 30, 'Telefone')
+            ->required('message', $request->input('message'), 'Mensagem')
+            ->maxLen('message', $request->input('message'), 5000, 'Mensagem');
 
         if ($v->fails()) {
             Session::flash('error', $v->firstError());
+            Session::flash('_old', $request->all());
+            return Response::redirect('/contato');
+        }
+
+        // Persiste em contact_messages (honeypot + rate limit no serviço).
+        // Honeypot preenchido responde igual ao sucesso, sem gravar nada.
+        $res = ContactMessageService::submit(
+            $request->all(),
+            isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : null,
+            $request->header('user-agent') !== null ? (string) $request->header('user-agent') : null
+        );
+        if (!$res['ok']) {
+            Session::flash('error', $res['error']);
             Session::flash('_old', $request->all());
             return Response::redirect('/contato');
         }

@@ -149,7 +149,7 @@ $exportQuery = http_build_query([
                     <tbody>
                         <?php foreach ($rep['expenses'] as $ex): ?>
                             <tr>
-                                <td class="tabular-nums"><?= format_date($ex['expense_date']) ?></td>
+                                <td class="tabular-nums"><?= format_date($ex['effective_date'] ?? $ex['expense_date']) ?></td>
                                 <td>
                                     <strong><?= e($ex['description']) ?></strong>
                                     <div style="font-size:0.76rem;color:var(--ink-muted);"><?= e($ex['category_name']) ?> · <?= payment_method_label($ex['payment_method']) ?></div>

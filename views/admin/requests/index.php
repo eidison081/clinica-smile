@@ -56,7 +56,7 @@
                                             <select name="professional_id" class="input-sm" required>
                                                 <?php foreach ($professionals as $prof): ?>
                                                     <option value="<?= (int) $prof['id'] ?>" <?= (int) ($req['preferred_professional_id'] ?? 0) === (int) $prof['id'] ? 'selected' : '' ?>>
-                                                        <?= e($prof['name']) ?>
+                                                        <?= e($prof['name']) ?><?= (int) $prof['specialty_id'] === (int) ($req['specialty_id'] ?? 0) ? ' · especialidade do procedimento' : '' ?>
                                                     </option>
                                                 <?php endforeach; ?>
                                             </select>

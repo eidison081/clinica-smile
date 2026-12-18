@@ -88,37 +88,78 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
+        // Região de status própria: anunciar só o resumo (buscando / N horários /
+        // erro / horário escolhido), sem reler a grade inteira a cada troca.
+        // A grade em si deixa de ser live region para não duplicar o anúncio.
+        slotsContainer.removeAttribute('aria-live');
+        const slotsStatus = document.createElement('p');
+        slotsStatus.className = 'booking-slots-status visually-hidden';
+        slotsStatus.setAttribute('role', 'status');
+        slotsStatus.setAttribute('aria-live', 'polite');
+        slotsContainer.insertAdjacentElement('afterend', slotsStatus);
+        const announceSlots = (msg) => { slotsStatus.textContent = ''; requestAnimationFrame(() => { slotsStatus.textContent = msg; }); };
+
+        // Qualquer troca de procedimento/profissional/data invalida o horário
+        // escolhido e cancela/descarta a consulta anterior (AbortController +
+        // token de sequência, caso a resposta velha chegue mesmo abortada).
+        let slotsRequestSeq = 0;
+        let slotsAbort = null;
+        const clearSelectedTime = () => {
+            timeHidden.value = '';
+            slotsContainer.querySelectorAll('.slot-btn.is-selected').forEach((b) => {
+                b.classList.remove('is-selected');
+                b.setAttribute('aria-pressed', 'false');
+            });
+        };
+
         const loadSlots = async () => {
             const procedureId = procSelect.value;
             const date = dateInput.value;
             const profId = profSelect ? profSelect.value : '';
+            const seq = ++slotsRequestSeq;
+            if (slotsAbort) slotsAbort.abort();
+            slotsAbort = ('AbortController' in window) ? new AbortController() : null;
+            const isStale = () => seq !== slotsRequestSeq;
 
-            timeHidden.value = '';
+            clearSelectedTime();
 
             if (!procedureId || !date) {
+                slotsContainer.removeAttribute('aria-busy');
                 slotsContainer.innerHTML = '<p style="color:var(--ink-muted);font-size:0.86rem;margin:0;">Selecione um procedimento e uma data para visualizar os horários disponíveis.</p>';
+                announceSlots('Selecione um procedimento e uma data para visualizar os horários disponíveis.');
                 return;
             }
 
+            slotsContainer.setAttribute('aria-busy', 'true');
             slotsContainer.innerHTML = '<p style="color:var(--accent-champagne);font-size:0.86rem;margin:0;">Consultando disponibilidade em tempo real...</p>';
+            announceSlots('Consultando horários disponíveis...');
 
             try {
                 const params = new URLSearchParams({ procedure_id: procedureId, date });
                 if (profId) params.set('professional_id', profId);
 
                 const res = await fetch(`${apiEndpoint}?${params.toString()}`, {
-                    headers: { 'Accept': 'application/json' }
+                    headers: { 'Accept': 'application/json' },
+                    signal: slotsAbort ? slotsAbort.signal : undefined
                 });
+                if (isStale()) return;
+                if (!res.ok) throw new Error('slots-http-' + res.status);
                 const data = await res.json();
-                const slots = data.slots || [];
+                if (isStale()) return;
+                const slots = Array.isArray(data.slots) ? data.slots : [];
 
+                slotsContainer.removeAttribute('aria-busy');
                 if (!slots.length) {
+                    clearSelectedTime();
                     slotsContainer.innerHTML = '<p style="color:#EA9E9E;font-size:0.86rem;margin:0;">Nenhum horário disponível nesta data para a seleção atual. Experimente outro dia ou profissional.</p>';
+                    announceSlots('Nenhum horário disponível nesta data para a seleção atual. Experimente outro dia ou profissional.');
                     return;
                 }
 
                 const grid = document.createElement('div');
                 grid.className = 'slot-grid';
+                grid.setAttribute('role', 'group');
+                grid.setAttribute('aria-label', 'Horários disponíveis');
 
                 slots.forEach((slot) => {
                     const btn = document.createElement('button');
@@ -126,18 +167,32 @@ document.addEventListener('DOMContentLoaded', () => {
                     btn.className = 'slot-btn';
                     btn.textContent = slot.time;
                     btn.title = `Disponível até ${slot.end_time}`;
+                    btn.setAttribute('aria-pressed', 'false');
+                    btn.setAttribute('aria-label', `Selecionar horário ${slot.time}, disponível até ${slot.end_time}`);
                     btn.addEventListener('click', () => {
-                        grid.querySelectorAll('.slot-btn').forEach((b) => b.classList.remove('is-selected'));
+                        grid.querySelectorAll('.slot-btn').forEach((b) => {
+                            b.classList.remove('is-selected');
+                            b.setAttribute('aria-pressed', 'false');
+                        });
                         btn.classList.add('is-selected');
+                        btn.setAttribute('aria-pressed', 'true');
                         timeHidden.value = slot.time;
+                        announceSlots(`Horário ${slot.time} selecionado.`);
                     });
                     grid.appendChild(btn);
                 });
 
                 slotsContainer.innerHTML = '';
                 slotsContainer.appendChild(grid);
+                announceSlots(slots.length === 1
+                    ? '1 horário disponível. Escolha o horário para continuar.'
+                    : `${slots.length} horários disponíveis. Escolha um horário para continuar.`);
             } catch (err) {
+                if (isStale() || (err && err.name === 'AbortError')) return;
+                slotsContainer.removeAttribute('aria-busy');
+                clearSelectedTime();
                 slotsContainer.innerHTML = '<p style="color:#EA9E9E;font-size:0.86rem;margin:0;">Não foi possível consultar os horários agora. Tente novamente.</p>';
+                announceSlots('Não foi possível consultar os horários agora. Tente novamente.');
             }
         };
 

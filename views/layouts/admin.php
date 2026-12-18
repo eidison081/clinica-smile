@@ -6,6 +6,11 @@ $isEvaluator = ($authUser['role'] ?? '') === 'evaluator';
 $demoOpenAccess = \App\Core\Auth::openAccess();
 $activeAdmin = $activeAdmin ?? '';
 $pendingRequestsCount = (int) ($pendingRequestsCount ?? 0);
+if (!isset($unreadMessagesCount)) {
+    try { $unreadMessagesCount = \App\Models\ContactMessage::countUnread(); }
+    catch (\Throwable) { $unreadMessagesCount = 0; }
+}
+$unreadMessagesCount = (int) $unreadMessagesCount;
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -45,6 +50,13 @@ $pendingRequestsCount = (int) ($pendingRequestsCount ?? 0);
                     <span>Solicitações do Site</span>
                     <?php if ($pendingRequestsCount > 0): ?>
                         <span class="nav-badge"><?= $pendingRequestsCount ?></span>
+                    <?php endif; ?>
+                </a>
+
+                <a href="<?= url('/admin/mensagens') ?>" class="<?= $activeAdmin === 'messages' ? 'is-active' : '' ?>">
+                    <span>Mensagens de Contato</span>
+                    <?php if ($unreadMessagesCount > 0): ?>
+                        <span class="nav-badge"><?= $unreadMessagesCount ?></span>
                     <?php endif; ?>
                 </a>
 

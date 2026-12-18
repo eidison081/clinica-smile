@@ -19,10 +19,18 @@ use App\Services\FinancialService;
 
 final class FinancialController
 {
+    /** Data de filtro válida (Y-m-d real) ou o padrão do mês atual. */
+    private static function filterDate(mixed $value, string $default): string
+    {
+        $value = (string) ($value ?? '');
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $value);
+        return $dt !== false && $dt->format('Y-m-d') === $value ? $value : $default;
+    }
+
     public function index(Request $request): Response
     {
-        $startDate = (string) $request->query('start_date', date('Y-m-01'));
-        $endDate = (string) $request->query('end_date', date('Y-m-t'));
+        $startDate = self::filterDate($request->query('start_date', date('Y-m-01')), date('Y-m-01'));
+        $endDate = self::filterDate($request->query('end_date', date('Y-m-t')), date('Y-m-t'));
         $statusFilter = (string) $request->query('status', '');
         $q = (string) $request->query('q', '');
 
@@ -34,23 +42,28 @@ final class FinancialController
         $cashClosing = FinancialService::cashClosing($startDate, $endDate);
         $movements = FinancialService::movements(['start_date' => $startDate, 'end_date' => $endDate], 30);
 
-        $totalContractedAll = 0.0;
-        $totalReceivedAll = 0.0;
-        $totalPendingAll = 0.0;
+        // Resumo somado em centavos, sem deriva de float.
+        $totalContractedCents = 0;
+        $totalReceivedCents = 0;
+        $totalPendingCents = 0;
         foreach ($contracts as $c) {
             if ($c['status'] !== 'cancelled') {
-                $totalContractedAll += (float) $c['contracted_amount'];
-                $totalReceivedAll += (float) $c['total_received'];
-                $totalPendingAll += (float) $c['pending_balance'];
+                $totalContractedCents += FinancialService::toCents($c['contracted_amount']);
+                $totalReceivedCents += FinancialService::toCents($c['total_received']);
+                $totalPendingCents += FinancialService::toCents($c['pending_balance']);
             }
         }
+        $totalContractedAll = FinancialService::fromCents($totalContractedCents);
+        $totalReceivedAll = FinancialService::fromCents($totalReceivedCents);
+        $totalPendingAll = FinancialService::fromCents($totalPendingCents);
 
-        $totalPayable = 0.0;
+        $totalPayableCents = 0;
         foreach ($expenses as $ex) {
             if ($ex['status'] === 'pending') {
-                $totalPayable += (float) $ex['amount'];
+                $totalPayableCents += FinancialService::toCents($ex['amount']);
             }
         }
+        $totalPayable = FinancialService::fromCents($totalPayableCents);
 
         return Response::html(View::render('admin/financial/index', [
             'title' => 'Financeiro — Smile Management',
@@ -91,8 +104,19 @@ final class FinancialController
             ->inArray('payment_method_planned', $data['payment_method_planned'] ?? 'pix', ['pix', 'cash', 'card', 'transfer'], 'Forma de pagamento')
             ->date('contract_date', $data['contract_date'] ?? date('Y-m-d'), 'Data do contrato');
 
-        if (!empty($data['initial_payment']) && (float) $data['initial_payment'] > (float) ($data['contracted_amount'] ?? 0)) {
-            $v->addError('initial_payment', 'O pagamento inicial não pode superar o valor contratado.');
+        $installmentsCount = filter_var($data['installments_count'] ?? 1, FILTER_VALIDATE_INT);
+        if ($installmentsCount === false || $installmentsCount < 1 || $installmentsCount > 24) {
+            $v->addError('installments_count', 'Parcelas deve ser um número inteiro entre 1 e 24.');
+        }
+        if (isset($data['initial_payment']) && $data['initial_payment'] !== '') {
+            if (!is_numeric($data['initial_payment']) || (float) $data['initial_payment'] < 0) {
+                $v->addError('initial_payment', 'O pagamento inicial não pode ser negativo.');
+            } elseif (FinancialService::toCents($data['initial_payment']) > FinancialService::toCents($data['contracted_amount'] ?? 0)) {
+                $v->addError('initial_payment', 'O pagamento inicial não pode superar o valor contratado.');
+            }
+        }
+        if (FinancialService::toCents($data['contracted_amount'] ?? 0) <= 0) {
+            $v->addError('contracted_amount', 'Valor contratado deve ser de pelo menos R$ 0,01.');
         }
 
         if ($v->fails()) {
@@ -100,7 +124,15 @@ final class FinancialController
             return Response::redirect('/admin/financeiro');
         }
 
-        FinancialService::createContract($data);
+        try {
+            FinancialService::createContract($data);
+        } catch (\InvalidArgumentException $e) {
+            Session::flash('error', $e->getMessage());
+            return Response::redirect('/admin/financeiro');
+        } catch (\Throwable) {
+            Session::flash('error', 'Não foi possível lançar o contrato. Confira paciente, categoria e vínculos informados.');
+            return Response::redirect('/admin/financeiro');
+        }
         Session::flash('success', 'Receita contratada lançada com parcelamento calculado.');
         return Response::redirect('/admin/financeiro');
     }
@@ -116,19 +148,37 @@ final class FinancialController
             ->date('payment_date', $data['payment_date'] ?? date('Y-m-d'))
             ->inArray('payment_method', $data['payment_method'] ?? '', ['pix', 'cash', 'card', 'transfer'], 'Forma de pagamento');
 
+        if (FinancialService::toCents($data['amount'] ?? 0) <= 0) {
+            $v->addError('amount', 'Valor recebido deve ser de pelo menos R$ 0,01.');
+        }
+        $installmentId = null;
+        if (!empty($data['installment_id'])) {
+            $parsed = filter_var($data['installment_id'], FILTER_VALIDATE_INT);
+            if ($parsed === false || $parsed <= 0) {
+                $v->addError('installment_id', 'A parcela informada não pertence a este contrato.');
+            } else {
+                $installmentId = $parsed;
+            }
+        }
+
         if ($v->fails()) {
             Session::flash('error', $v->firstError());
             return Response::redirect('/admin/financeiro');
         }
 
-        $res = FinancialService::recordPayment(
-            $contractId,
-            (float) $data['amount'],
-            (string) $data['payment_date'],
-            (string) $data['payment_method'],
-            !empty($data['installment_id']) ? (int) $data['installment_id'] : null,
-            (string) ($data['notes'] ?? '')
-        );
+        try {
+            $res = FinancialService::recordPayment(
+                $contractId,
+                (float) $data['amount'],
+                (string) $data['payment_date'],
+                (string) $data['payment_method'],
+                $installmentId,
+                (string) ($data['notes'] ?? '')
+            );
+        } catch (\Throwable) {
+            Session::flash('error', 'Não foi possível registrar o pagamento. Tente novamente.');
+            return Response::redirect('/admin/financeiro');
+        }
 
         if (!$res['ok']) {
             Session::flash('error', $res['error']);
@@ -149,14 +199,28 @@ final class FinancialController
             ->date('expense_date', $data['expense_date'] ?? '')
             ->positiveNumber('amount', $data['amount'] ?? '', 'Valor')
             ->inArray('payment_method', $data['payment_method'] ?? '', ['pix', 'cash', 'card', 'transfer'], 'Forma de pagamento')
-            ->inArray('status', $data['status'] ?? 'paid', ['paid', 'pending'], 'Situação');
+            ->inArray('status', $data['status'] ?? 'paid', ['paid', 'pending'], 'Situação')
+            ->date('due_date', $data['due_date'] ?? '', 'Vencimento')
+            ->date('paid_at', $data['paid_at'] ?? '', 'Data do pagamento');
+
+        if (FinancialService::toCents($data['amount'] ?? 0) <= 0) {
+            $v->addError('amount', 'Valor deve ser de pelo menos R$ 0,01.');
+        }
 
         if ($v->fails()) {
             Session::flash('error', $v->firstError());
             return Response::redirect('/admin/financeiro');
         }
 
-        Expense::create($data);
+        try {
+            Expense::create($data);
+        } catch (\InvalidArgumentException $e) {
+            Session::flash('error', $e->getMessage());
+            return Response::redirect('/admin/financeiro');
+        } catch (\Throwable) {
+            Session::flash('error', 'Não foi possível registrar a despesa. Confira a categoria informada.');
+            return Response::redirect('/admin/financeiro');
+        }
         Session::flash('success', 'Despesa registrada no módulo financeiro.');
         return Response::redirect('/admin/financeiro');
     }
@@ -164,7 +228,23 @@ final class FinancialController
     public function payExpense(Request $request, array $params): Response
     {
         $id = (int) ($params['id'] ?? 0);
-        Expense::markPaid($id, date('Y-m-d'));
+        $expense = Expense::find($id);
+        if (!$expense) {
+            Session::flash('error', 'Despesa não encontrada. Ela pode já ter sido excluída.');
+            return Response::redirect('/admin/financeiro');
+        }
+        if ($expense['status'] === 'paid') {
+            Session::flash('error', 'Esta despesa já estava paga; a data de pagamento original foi mantida.');
+            return Response::redirect('/admin/financeiro');
+        }
+        $paidAt = self::filterDate($request->input('paid_at', date('Y-m-d')), date('Y-m-d'));
+        if (!Expense::markPaid($id, $paidAt)) {
+            // Mudou entre a leitura e a gravação: relê para o erro certo.
+            Session::flash('error', Expense::find($id)
+                ? 'Esta despesa já estava paga; a data de pagamento original foi mantida.'
+                : 'Despesa não encontrada. Ela pode já ter sido excluída.');
+            return Response::redirect('/admin/financeiro');
+        }
         Session::flash('success', 'Conta a pagar marcada como paga.');
         return Response::redirect('/admin/financeiro');
     }
@@ -172,15 +252,18 @@ final class FinancialController
     public function destroyExpense(Request $request, array $params): Response
     {
         $id = (int) ($params['id'] ?? 0);
-        Expense::delete($id);
+        if (!Expense::delete($id)) {
+            Session::flash('error', 'Despesa não encontrada. Ela pode já ter sido excluída.');
+            return Response::redirect('/admin/financeiro');
+        }
         Session::flash('success', 'Registro de despesa excluído.');
         return Response::redirect('/admin/financeiro');
     }
 
     public function reports(Request $request): Response
     {
-        $startDate = (string) $request->query('start_date', date('Y-m-01'));
-        $endDate = (string) $request->query('end_date', date('Y-m-t'));
+        $startDate = self::filterDate($request->query('start_date', date('Y-m-01')), date('Y-m-01'));
+        $endDate = self::filterDate($request->query('end_date', date('Y-m-t')), date('Y-m-t'));
         $categoryId = (int) $request->query('category_id', 0);
         $paymentMethod = (string) $request->query('payment_method', '');
 
@@ -204,10 +287,12 @@ final class FinancialController
                 );
             }
             foreach ($report['expenses'] as $e) {
+                // Mesma data efetiva do filtro/totais: paga por paid_at,
+                // pendente por expense_date.
                 $lines[] = sprintf(
                     "Saida (%s);%s;%s;%s;%s;-%.2f",
                     status_label($e['status']),
-                    $e['expense_date'],
+                    $e['effective_date'] ?? ($e['status'] === 'paid' ? ($e['paid_at'] ?: $e['expense_date']) : $e['expense_date']),
                     str_replace(';', ',', $e['description']),
                     str_replace(';', ',', $e['category_name']),
                     payment_method_label($e['payment_method']),
