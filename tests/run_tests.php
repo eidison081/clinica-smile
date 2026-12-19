@@ -674,6 +674,17 @@ assertTrue($okM===4 && $migCountB>=5,'B18/B19. Migrations concorrentes (4 proces
 assertTrue($router->dispatch(new Request('GET','/',[]))->status()===200 && $router->dispatch(new Request('GET','/admin',[]))->status()===200,'B20. Fluxos existentes após correções');
 
 
+// ===== Auditoria final: percurso de avaliação =====
+$_SERVER['SCRIPT_NAME']='/index.php';
+$adminBodyC = $router->dispatch(new Request('GET','/admin',[]))->body();
+$evalLinksC = ['href="/"','href="/agendamento"','href="/admin/solicitacoes"','href="/admin/agenda"','href="/admin/pacientes"','href="/admin/financeiro"','href="/minha-consulta/demonstracao"'];
+$evalOkC = str_contains($adminBodyC,'Percurso de avaliação');
+foreach ($evalLinksC as $l) { $evalOkC = $evalOkC && str_contains($adminBodyC,$l); }
+assertTrue($evalOkC,'C1. Percurso de avaliação com 7 links reais incl. demonstração direta');
+$demoRespC = $router->dispatch(new Request('GET','/minha-consulta/demonstracao',[]));
+assertTrue($demoRespC->status()===302 && Session::get('client_request_id')!==null,'C2. Demonstração Minha Consulta abre em um clique (sessão demo)');
+$router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+
 Database::resetConnection();
 @unlink($testDb);
 

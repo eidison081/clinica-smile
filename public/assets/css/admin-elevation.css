@@ -141,3 +141,14 @@ body,.admin-body{background:#F7F3EE;color:#22201D;font-family:var(--font-sans)}
 @media(prefers-reduced-motion:reduce){
   .modal-backdrop,.modal-card{transition:none!important;animation:none!important}
 }
+
+/* ===== Percurso de avaliação (auditoria final) ===== */
+.eval-path{margin-bottom:1rem}
+.eval-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.55rem}
+.eval-steps a{display:flex;align-items:center;gap:.55rem;min-height:44px;padding:.55rem .7rem;border:1px solid var(--border-dark,rgba(17,16,14,.12));border-radius:10px;font-size:.86rem;font-weight:600;color:#2B1618;background:rgba(255,255,255,.55)}
+.eval-steps a:hover{border-color:#A67C47}
+.eval-steps a:focus-visible{outline:2px solid #A67C47;outline-offset:2px}
+.eval-steps span{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:#2B1618;color:#F5F0E7;font-size:.78rem}
+@media(max-width:430px){.eval-steps{grid-template-columns:1fr 1fr}.eval-steps li:last-child{grid-column:1/-1}}
+table.sr-only{width:1px!important;table-layout:fixed}
+table.sr-only th,table.sr-only td{overflow:hidden;white-space:nowrap}

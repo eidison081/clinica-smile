@@ -36,6 +36,24 @@ foreach ($topProcs as $tp) {
 }
 ?>
 
+<section class="panel eval-path" aria-labelledby="eval-path-title">
+    <div class="panel-header">
+        <div>
+            <h2 class="panel-title" id="eval-path-title">Percurso de avaliação</h2>
+            <p class="panel-subtitle">Roteiro rápido pelos recursos reais do sistema, na ordem da jornada do cliente.</p>
+        </div>
+    </div>
+    <ol class="eval-steps">
+        <li><a href="<?= url('/') ?>"><span>1</span>Site público</a></li>
+        <li><a href="<?= url('/agendamento') ?>"><span>2</span>Testar agendamento</a></li>
+        <li><a href="<?= url('/admin/solicitacoes') ?>"><span>3</span>Solicitações recebidas</a></li>
+        <li><a href="<?= url('/admin/agenda') ?>"><span>4</span>Agenda</a></li>
+        <li><a href="<?= url('/admin/pacientes') ?>"><span>5</span>Pacientes</a></li>
+        <li><a href="<?= url('/admin/financeiro') ?>"><span>6</span>Financeiro e caixa</a></li>
+        <li><a href="<?= url('/minha-consulta/demonstracao') ?>"><span>7</span>Minha Consulta · demonstração</a></li>
+    </ol>
+</section>
+
 <div class="panel" style="padding:1rem 1.4rem;">
     <form method="GET" action="<?= url('/admin') ?>" class="toolbar-form" style="justify-content:space-between;">
         <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
