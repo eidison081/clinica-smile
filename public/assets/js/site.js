@@ -296,6 +296,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /* Assistente virtual demonstrativo + confirmação (JS local, sem API externa) */
 (function () {
+  document.querySelectorAll('[data-close-alert]').forEach(function (btn) {
+    btn.addEventListener('click', function () { if (btn.parentElement) btn.parentElement.remove(); });
+  });
+  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      if (!window.confirm(form.getAttribute('data-confirm') || 'Confirma esta operação?')) event.preventDefault();
+    });
+  });
   document.querySelectorAll('[data-print-confirmation]').forEach(function (btn) {
     btn.addEventListener('click', function () { window.print(); });
   });

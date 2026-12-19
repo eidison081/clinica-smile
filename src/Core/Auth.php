@@ -11,7 +11,9 @@ final class Auth
         if ($env !== null) {
             return filter_var($env, FILTER_VALIDATE_BOOLEAN);
         }
-        return (bool) app_config('demo_open_access', true);
+        // Sem configuração explícita, fechado: demo aberta só com
+        // DEMO_OPEN_ACCESS=true no ambiente (demo pública).
+        return (bool) app_config('demo_open_access', false);
     }
 
     public static function user(): ?array

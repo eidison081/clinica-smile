@@ -59,5 +59,5 @@ $chatData = [
             <span>Assistente</span>
         </button>
     </div>
-    <script type="application/json" id="smile-chat-data"><?= json_encode($chatData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+    <script type="application/json" id="smile-chat-data" nonce="<?= e(\App\Core\Response::cspNonce()) ?>"><?= json_encode($chatData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 </div>

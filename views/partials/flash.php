@@ -14,13 +14,13 @@ $errorLink = $flashLink('error_link');
     <div class="alert alert-success" role="status"<?= $successLink ? '' : ' data-auto-dismiss="5500"' ?>>
         <span class="alert-dot"></span>
         <span><?= e($success) ?><?php if ($successLink): ?> <a href="<?= e(url($successLink)) ?>">Abrir cadastro existente</a><?php endif; ?></span>
-        <button type="button" class="alert-close" onclick="this.parentElement.remove()" aria-label="Fechar aviso">&times;</button>
+        <button type="button" class="alert-close" data-close-alert aria-label="Fechar aviso">&times;</button>
     </div>
 <?php endif; ?>
 <?php if ($error): ?>
     <div class="alert alert-error" role="alert">
         <span class="alert-dot"></span>
         <span><?= e($error) ?><?php if ($errorLink): ?> <a href="<?= e(url($errorLink)) ?>">Abrir cadastro existente</a><?php endif; ?></span>
-        <button type="button" class="alert-close" onclick="this.parentElement.remove()" aria-label="Fechar aviso">&times;</button>
+        <button type="button" class="alert-close" data-close-alert aria-label="Fechar aviso">&times;</button>
     </div>
 <?php endif; ?>

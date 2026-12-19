@@ -34,7 +34,7 @@ $exportQuery = http_build_query([
 
         <div style="display:flex;gap:0.5rem;">
             <a href="<?= url('/admin/financeiro/relatorios') . '?' . e($exportQuery) ?>" class="btn btn-outline btn-sm">Exportar CSV</a>
-            <button type="button" onclick="window.print()" class="btn btn-ghost btn-sm">Imprimir</button>
+            <button type="button" data-print class="btn btn-ghost btn-sm">Imprimir</button>
         </div>
     </form>
 </div>

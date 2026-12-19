@@ -10,11 +10,12 @@ return [
     'url' => rtrim((string) env('APP_URL', ''), '/'),
     'timezone' => 'America/Sao_Paulo',
     'demo_notice' => 'Ambiente demonstrativo — acesso liberado para avaliação, dados fictícios.',
-    // AVALIAÇÃO SEM SENHA: com true, /admin abre direto (acesso total
-    // demonstrativo) e a Minha Consulta tem demonstração em 1 clique.
-    // Em produção, defina DEMO_OPEN_ACCESS=false no .env para religar
-    // o login do painel e exigir código+telefone do cliente.
-    'demo_open_access' => filter_var(env('DEMO_OPEN_ACCESS', true), FILTER_VALIDATE_BOOLEAN),
+    // SEGURO POR PADRÃO: sem DEMO_OPEN_ACCESS no ambiente, o painel exige
+    // login e a Minha Consulta exige código+telefone. Somente a demo
+    // pública de avaliação define DEMO_OPEN_ACCESS=true no .env do
+    // hosting (ver .env.example/README) para abrir /admin sem senha e
+    // liberar a demonstração da Minha Consulta em 1 clique.
+    'demo_open_access' => filter_var(env('DEMO_OPEN_ACCESS', false), FILTER_VALIDATE_BOOLEAN),
     // Contato central da clínica (demonstrativo): troque aqui — rodapé,
     // contato, botão flutuante de WhatsApp e assistente virtual leem daqui.
     'clinic' => [

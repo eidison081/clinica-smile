@@ -6,6 +6,52 @@ namespace App\Core;
 
 final class Response
 {
+    private static ?string $cspNonce = null;
+
+    /**
+     * Nonce CSP desta requisição (o mesmo no header e nos <script>
+     * inline das views). Gerado uma vez por processo/requisição.
+     */
+    public static function cspNonce(): string
+    {
+        if (self::$cspNonce === null) {
+            self::$cspNonce = base64_encode(random_bytes(18));
+        }
+        return self::$cspNonce;
+    }
+
+    /**
+     * Content-Security-Policy compatível com o layout atual:
+     * - scripts só da própria origem + inline com nonce (sem
+     *   'unsafe-inline' em script-src; handlers inline foram removidos);
+     * - estilos da própria origem + Google Fonts (views/layouts/site.php
+     *   e admin.php); atributos style="" legados via style-src-attr;
+     * - fontes do Google Fonts (fonts.gstatic.com);
+     * - imagens próprias + data: (ícones/QR gerados) ;
+     * - fetch/XHR só para a própria origem (API de horários);
+     * - sem frames/objects externos; formulários só para a própria origem.
+     */
+    public static function contentSecurityPolicy(): string
+    {
+        $nonce = self::cspNonce();
+        return implode('; ', [
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'self'",
+            "form-action 'self'",
+            "script-src 'self' 'nonce-{$nonce}'",
+            "style-src 'self' https://fonts.googleapis.com",
+            "style-src-attr 'unsafe-inline'",
+            "font-src 'self' https://fonts.gstatic.com",
+            "img-src 'self' data:",
+            "connect-src 'self'",
+            "media-src 'self'",
+            "worker-src 'self'",
+            "manifest-src 'self'",
+        ]);
+    }
+
     public function __construct(
         private string $body = '',
         private int $status = 200,
@@ -206,6 +252,7 @@ final class Response
             header('X-Content-Type-Options: nosniff');
             header('X-Frame-Options: SAMEORIGIN');
             header('Referrer-Policy: strict-origin-when-cross-origin');
+            header('Content-Security-Policy: ' . self::contentSecurityPolicy());
             foreach ($this->headers as $name => $value) {
                 header($name . ': ' . $value);
             }

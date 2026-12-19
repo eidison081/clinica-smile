@@ -64,6 +64,26 @@ assertTrue($loginPage->status() === 302, '0b. /admin/login redireciona para o pa
 $badLogin = $router->dispatch(new Request('POST', '/admin/login', [], ['_token' => $token, 'email' => '', 'password' => '']));
 assertTrue($badLogin->status() === 302 && (Auth::user()['role'] ?? '') === 'owner', '0c. POST de login sem senha não barra a avaliação');
 assertTrue(Auth::openAccess() && (Auth::user()['demo_open_access'] ?? false), '0d. Acesso demonstrativo total ativo por configuração');
+// 0e. Padrão seguro: processo novo, sem DEMO_OPEN_ACCESS no ambiente e
+// sem .env, nasce FECHADO (demo pública define =true explicitamente).
+$defaultWorker = tempnam(sys_get_temp_dir(), 'demo_default') . '.php';
+file_put_contents($defaultWorker, '<?php define("BASE_PATH", ' . var_export(BASE_PATH, true) . '); require BASE_PATH . "/src/bootstrap.php"; echo \App\Core\Auth::openAccess() ? "OPEN" : "CLOSED";');
+$defaultOut = [];
+$defaultCmd = 'env -u DEMO_OPEN_ACCESS ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($defaultWorker);
+exec($defaultCmd, $defaultOut);
+@unlink($defaultWorker);
+assertTrue(!is_file(BASE_PATH . '/.env') && trim(implode('', $defaultOut)) === 'CLOSED', '0e. Sem DEMO_OPEN_ACCESS, padrão é fechado (false)');
+// 0f. CSP presente, sem unsafe-inline em script-src, com nonce e fontes do layout
+$csp = \App\Core\Response::contentSecurityPolicy();
+assertTrue(
+    str_contains($csp, "script-src 'self' 'nonce-" . \App\Core\Response::cspNonce() . "'")
+    && !preg_match("/script-src[^;]*'unsafe-inline'/", $csp)
+    && str_contains($csp, "style-src 'self' https://fonts.googleapis.com")
+    && str_contains($csp, "font-src 'self' https://fonts.gstatic.com")
+    && str_contains($csp, "object-src 'none'")
+    && str_contains($csp, "frame-ancestors 'self'"),
+    '0f. CSP com nonce, fontes do layout e sem unsafe-inline em script-src'
+);
 $token = Csrf::token();
 
 // 1. All GET routes return 200 without errors
@@ -572,6 +592,23 @@ $payAll=\App\Services\FinancialService::recordPayment($cidA,300,'2026-02-01','pi
 assertTrue($payAll['ok'] && !\App\Services\FinancialService::recordPayment($cidA,1,'2026-02-01','pix')['ok'],'A16. Segundo pagamento integral simultâneo/sequencial recusado');
 // 17 dia31
 assertTrue($instA[1]['due_date']==='2026-02-28' && $instA[2]['due_date']==='2026-03-31','A17. Parcelamento dia 31 com clamp fim de mês');
+// A17b/A17c. Regressão financeira (sem alterar o financeiro): contrato
+// iniciado em 31/01, vencimentos sempre no fim do mês e valores com
+// centavos somando exatamente o contratado, pagamento com centavos.
+$cidCents = \App\Services\FinancialService::createContract(['patient_id'=>3,'category_id'=>1,'description'=>'Regressão centavos 31/01','contracted_amount'=>1000.99,'installments_count'=>4,'contract_date'=>'2026-01-31','payment_method_planned'=>'pix']);
+$instCents = $pdoT->query("SELECT * FROM installments WHERE contract_id={$cidCents} ORDER BY installment_number")->fetchAll();
+$dueCents = array_column($instCents, 'due_date');
+$sumCents = array_sum(array_map(fn ($i) => \App\Services\FinancialService::toCents($i['amount_due']), $instCents));
+assertTrue($dueCents === ['2026-01-31','2026-02-28','2026-03-31','2026-04-30'] && $sumCents === 100099, 'A17b. Contrato 31/01: vencimentos fim de mês e parcelas somam R$ 1.000,99 em centavos');
+$payCents = \App\Services\FinancialService::recordPayment($cidCents, 250.25, '2026-01-31', 'pix', (int) $instCents[0]['id']);
+$contractCents = null;
+foreach (\App\Models\RevenueContract::allWithTotals() as $rowCents) { if ((int) $rowCents['id'] === $cidCents) $contractCents = $rowCents; }
+assertTrue(
+    $payCents['ok'] && $contractCents !== null
+    && \App\Services\FinancialService::toCents($contractCents['total_received']) === 25025
+    && \App\Services\FinancialService::toCents($contractCents['pending_balance']) === 75074,
+    'A17c. Pagamento com centavos (R$ 250,25) separa recebido e saldo exatos'
+);
 // 18 despesa datas, 24 filtros
 $expId=\App\Models\Expense::create(['category_id'=>6,'description'=>'Audit despesa','expense_date'=>'2026-01-10','due_date'=>'2026-01-10','amount'=>77,'payment_method'=>'pix','status'=>'pending']);
 \App\Models\Expense::markPaid($expId,'2026-02-05');

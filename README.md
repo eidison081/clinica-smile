@@ -59,12 +59,14 @@ clinica-smile/
    ```
 2. Suba o servidor apontando o DocumentRoot para `public/`:
    ```bash
-   php -S 127.0.0.1:8080 -t public
+   DEMO_OPEN_ACCESS=true php -S 127.0.0.1:8080 -t public
    ```
+   (o `DEMO_OPEN_ACCESS=true` é o que abre a demonstração local sem
+   senha; sem ele, o padrão do código é fechado e o painel pede login)
 3. Acesse:
    - Site Institucional: `http://127.0.0.1:8080/`
    - Agendamento Público: `http://127.0.0.1:8080/agendamento`
-   - Painel Smile Management (abre direto, sem senha): `http://127.0.0.1:8080/admin`
+   - Painel Smile Management (abre direto, sem senha, com o comando acima): `http://127.0.0.1:8080/admin`
    - Área do cliente Minha Consulta: `http://127.0.0.1:8080/minha-consulta`
    - Demonstração da área do cliente em 1 clique, sem código: `http://127.0.0.1:8080/minha-consulta/demonstracao`
 
@@ -83,15 +85,26 @@ clinica-smile/
   código de acompanhamento + telefone/e-mail, continua disponível abaixo
   do botão.
 
-Isso é controlado por `DEMO_OPEN_ACCESS=true` (padrão em
-`config/app.php` e `.env.example`).
+Isso é controlado por `DEMO_OPEN_ACCESS`. **O padrão do código é
+`false` (fechado)**: sem a variável no ambiente, o painel exige login e
+a Minha Consulta exige código+telefone. A **demo pública publicada
+define `DEMO_OPEN_ACCESS=true` explicitamente** no `.env` do hosting
+(o `.env.example` traz esse valor justamente para a demonstração).
 
 > **Segurança:** acesso aberto é somente para demonstração/avaliação com
-> dados fictícios. **Em produção, defina `DEMO_OPEN_ACCESS=false` no
-> `.env`** para religar o login do painel (perfis Gestor total e Avaliador
-> somente leitura, cujas senhas são definidas só por variáveis de
-> ambiente) e exigir código+telefone na área do cliente. Nunca publique
+> dados fictícios. **Em produção, mantenha `DEMO_OPEN_ACCESS=false`**
+> (ou remova a variável) para o login do painel (perfis Gestor total e
+> Avaliador somente leitura, cujas senhas são definidas só por variáveis
+> de ambiente) e o código+telefone na área do cliente. Nunca publique
 > dados reais com o acesso aberto ligado.
+
+**Content-Security-Policy:** toda resposta HTML leva CSP
+(`src/Core/Response.php`) compatível com o layout: scripts só da própria
+origem + inline com nonce por requisição (sem `unsafe-inline` em
+`script-src`; handlers inline removidos), estilos próprios + Google
+Fonts, fontes de `fonts.gstatic.com`, imagens próprias/`data:`, fetch só
+para a própria origem, `object-src 'none'` e `frame-ancestors 'self'`.
+Atributos `style=""` legados são liberados só via `style-src-attr`.
 
 ## Fluxo de caixa (como ler)
 
@@ -188,3 +201,25 @@ php tests/run_tests.php
 - O antigo **9/10 do Playwright** foi investigado: a única falha é o carregamento do Google Fonts no ambiente de teste (`ERR_TUNNEL_CONNECTION_FAILED`, proxy externo), não da aplicação. As fontes têm fallback local (Georgia/serif e system sans), então a página permanece legível sem a rede externa. Nenhum outro erro de console.
 - Correção de usabilidade: a tabela acessível (sr-only) do gráfico do dashboard estourava a largura em 360px; corrigida com `table-layout:fixed`.
 - Resultados reais desta rodada: `php tests/run_tests.php` **129/129**; MariaDB 10.11 local executado — migrations 001–005, seed (10 pacientes), home/painel 200 e demonstração 302.
+
+### Hardening demo/CSP (19/12/2026)
+
+- `DEMO_OPEN_ACCESS` passou a ser **fechado por padrão** (`false` em
+  `config/app.php` e `src/Core/Auth.php`); a demo pública define
+  `=true` explicitamente no `.env` do hosting (`.env.example` documenta).
+  Teste novo prova, em processo sem a variável, que o padrão é fechado.
+- CSP com nonce em todas as respostas (ver seção de acesso); handlers
+  inline (`onclick`/`onsubmit`) removidos em favor de listeners.
+  Navegador real (Chromium headless, cópia local com
+  `DEMO_OPEN_ACCESS=true`): home, agendamento, painel e Minha Consulta
+  demonstração carregaram com **0 violações de CSP**; único erro de
+  console foi o Google Fonts pelo proxy do ambiente de teste
+  (`ERR_TUNNEL_CONNECTION_FAILED`, já conhecido), com fallback local.
+- Financeiro sem alteração; regressões novas: contrato iniciado em
+  31/01 com vencimentos 31/01 → 28/02 → 31/03 → 30/04 somando
+  R$ 1.000,99 em centavos e pagamento de R$ 250,25 separando recebido e
+  saldo exatos.
+- Resultado real: `php tests/run_tests.php` **133/133**. Para publicar
+  esta versão no hosting da demo, garanta `DEMO_OPEN_ACCESS=true` no
+  `.env` de lá antes de extrair o ZIP, senão o painel passa a pedir
+  login (comportamento seguro por padrão).

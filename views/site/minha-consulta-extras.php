@@ -125,7 +125,7 @@ $stepStatus = ['done' => 'Realizada', 'current' => 'Etapa atual', 'pending' => '
             <p class="mc-muted" role="status">Nenhum horário livre em <?= format_date($rescheduleDate) ?>. Tente outra data.</p>
         <?php endif; ?>
         <form method="POST" action="<?= url('/minha-consulta/cancelar') ?>" class="mc-cancel-form"
-              onsubmit="return confirm('Cancelar sua consulta de <?= e($details['procedure_name']) ?>?');">
+              data-confirm="Cancelar sua consulta de <?= e($details['procedure_name']) ?>?">
             <?= csrf_field() ?>
             <button type="submit" class="btn mc-cancel-btn">Cancelar esta consulta</button>
         </form>
@@ -229,7 +229,7 @@ $stepStatus = ['done' => 'Realizada', 'current' => 'Etapa atual', 'pending' => '
     </form>
 </article>
 
-<script>
+<script nonce="<?= e(\App\Core\Response::cspNonce()) ?>">
 (function () {
   var range = document.getElementById('mc-sim-range');
   var sim = document.querySelector('[data-mc-sim]');

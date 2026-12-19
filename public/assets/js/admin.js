@@ -231,4 +231,10 @@ document.addEventListener('DOMContentLoaded', () => {
             openModal('modal-edit-prof');
         });
     });
+    document.querySelectorAll('[data-close-alert]').forEach((btn) => {
+        btn.addEventListener('click', () => { if (btn.parentElement) btn.parentElement.remove(); });
+    });
+    document.querySelectorAll('[data-print]').forEach((btn) => {
+        btn.addEventListener('click', () => window.print());
+    });
 });
