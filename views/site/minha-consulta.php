@@ -43,9 +43,10 @@ if ($details && $details['date']) {
                 <h2>Entre com seu código</h2>
                 <p>Use o <strong>código de acompanhamento</strong> exibido ao enviar a solicitação de agendamento e o <strong>telefone ou e-mail</strong> informados no cadastro.</p>
                 <?php if (!empty($demoOpenAccess)): ?>
-                    <p style="margin:1rem 0;">
-                        <a class="btn btn-primary mc-submit" href="<?= url('/minha-consulta/demonstracao') ?>">Ver demonstração da área do cliente — sem código</a>
-                    </p>
+                    <form method="POST" action="<?= url('/minha-consulta/demonstracao') ?>" style="margin:1rem 0;">
+                        <?= csrf_field() ?>
+                        <button type="submit" class="btn btn-primary mc-submit">Ver demonstração da área do cliente — sem código</button>
+                    </form>
                     <p class="mc-login-help">Acesso liberado para avaliação, com consulta fictícia. Clientes reais continuam entrando com o próprio código abaixo.</p>
                 <?php endif; ?>
                 <form method="POST" action="<?= url('/minha-consulta') ?>" class="mc-login-form">

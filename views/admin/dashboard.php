@@ -50,7 +50,7 @@ foreach ($topProcs as $tp) {
         <li><a href="<?= url('/admin/agenda') ?>"><span>4</span>Agenda</a></li>
         <li><a href="<?= url('/admin/pacientes') ?>"><span>5</span>Pacientes</a></li>
         <li><a href="<?= url('/admin/financeiro') ?>"><span>6</span>Financeiro e caixa</a></li>
-        <li><a href="<?= url('/minha-consulta/demonstracao') ?>"><span>7</span>Minha Consulta · demonstração</a></li>
+        <li><form method="POST" action="<?= url('/minha-consulta/demonstracao') ?>"><?= csrf_field() ?><button type="submit"><span>7</span>Minha Consulta · demonstração</button></form></li>
     </ol>
 </section>
 

@@ -73,7 +73,8 @@ final class Payment
         float $amount,
         string $paymentDate,
         string $paymentMethod,
-        string $notes = ''
+        string $notes = '',
+        ?string $idempotencyKey = null
     ): int {
         $amountCents = self::toCents($amount);
         if ($amountCents <= 0) {
@@ -89,8 +90,8 @@ final class Payment
             }
         }
         $stmt = $pdo->prepare(
-            'INSERT INTO payments (contract_id, installment_id, amount, payment_date, payment_method, notes)
-             VALUES (?, ?, ?, ?, ?, ?)'
+            'INSERT INTO payments (contract_id, installment_id, amount, payment_date, payment_method, notes, idempotency_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $contractId,
@@ -99,6 +100,7 @@ final class Payment
             $paymentDate,
             $paymentMethod,
             trim($notes),
+            $idempotencyKey,
         ]);
         return (int) $pdo->lastInsertId();
     }

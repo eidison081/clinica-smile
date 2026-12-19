@@ -36,22 +36,37 @@
         <?php else: ?>
             <div class="procedure-grid">
                 <?php
-                // Foto editorial por slug; repetições só entre categorias distantes,
-                // nunca dentro do mesmo filtro. Fallback rotativo p/ slugs novos.
+                // Foto editorial única por slug: nenhum protocolo repete a
+                // imagem de outro no catálogo. Repetições antigas (HOF sempre
+                // com proc-botox, próteses=facetas etc.) foram substituídas
+                // por imagens distintas já existentes no acervo do site.
                 $procPhotoBySlug = [
                     'avaliacao-odontologica'=>'proc-avaliacao.jpg','limpeza'=>'proc-limpeza.jpg','restauracoes'=>'proc-carie.jpg',
                     'extracao-dentaria'=>'proc-extracao.jpg','alinhadores'=>'proc-alinhadores.jpg','aparelho-fixo'=>'proc-aparelho.jpg',
-                    'aparelho-movel'=>'proc-alinhadores.jpg','lentes-dentais'=>'sorriso-detalhe.jpg','facetas'=>'proc-facetas.jpg',
-                    'clareamento'=>'proc-clareamento.jpg','implantes'=>'proc-implante.jpg','proteses'=>'proc-facetas.jpg',
-                    'cirurgias-odontologicas'=>'proc-extracao.jpg','periodontia'=>'proc-limpeza.jpg','endodontia'=>'proc-carie.jpg',
-                    'harmonizacao-facial'=>'proc-botox.jpg','toxina-botulinica-botox'=>'proc-botox.jpg',
-                    'preenchimento-facial'=>'proc-botox.jpg','bioestimulador-de-colageno'=>'proc-botox.jpg',
-                    'skinbooster'=>'proc-botox.jpg','fios-de-sustentacao'=>'proc-botox.jpg',
+                    'aparelho-movel'=>'gallery-02.jpg','lentes-dentais'=>'sorriso-detalhe.jpg','facetas'=>'proc-facetas.jpg',
+                    'clareamento'=>'proc-clareamento.jpg','implantes'=>'proc-implante.jpg','proteses'=>'gallery-04.jpg',
+                    'cirurgias-odontologicas'=>'hero-clinica.jpg','periodontia'=>'gallery-06.jpg','endodontia'=>'gallery-03.jpg',
+                    'harmonizacao-facial'=>'antes-depois-depois.jpg','toxina-botulinica-botox'=>'proc-botox.jpg',
+                    'preenchimento-facial'=>'cta-final.jpg','bioestimulador-de-colageno'=>'antes-depois-antes.jpg',
+                    'skinbooster'=>'hero-rosto.jpg','fios-de-sustentacao'=>'sobre-ambiente.jpg',
                 ];
-                $procPhotos=['proc-avaliacao.jpg','proc-limpeza.jpg','proc-clareamento.jpg','proc-facetas.jpg','proc-aparelho.jpg','proc-implante.jpg','proc-botox.jpg','proc-carie.jpg'];
+                // Reserva p/ protocolo novo/sem slug mapeado, sem repetir foto já usada.
+                $procPhotoFallback = ['gallery-01.jpg','gallery-05.jpg','og-share.jpg','team-01.jpg','team-02.jpg','team-03.jpg','team-04.jpg','team-05.jpg'];
+                $usedProcPhotos = [];
                 foreach ($procedures as $idx => $proc): ?>
                     <article class="procedure-card reveal">
-                        <div class="procedure-card-image proc-card-img"><img src="<?= asset('img/' . ($procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$idx % count($procPhotos)])) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
+                        <?php
+                        $procPhoto = $procPhotoBySlug[$proc['slug'] ?? ''] ?? null;
+                        if ($procPhoto === null || isset($usedProcPhotos[$procPhoto])) {
+                            $procPhoto = null;
+                            foreach ($procPhotoFallback as $candidate) {
+                                if (!isset($usedProcPhotos[$candidate])) { $procPhoto = $candidate; break; }
+                            }
+                            $procPhoto ??= 'gallery-01.jpg';
+                        }
+                        $usedProcPhotos[$procPhoto] = true;
+                        ?>
+                        <div class="procedure-card-image proc-card-img"><img src="<?= asset('img/' . $procPhoto) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="1200" height="800" loading="lazy" decoding="async"></div>
 
                         <div class="procedure-card-content">
                             <span class="eyebrow"><?= e($proc['category_name']) ?></span>

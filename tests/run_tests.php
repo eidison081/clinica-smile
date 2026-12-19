@@ -431,8 +431,8 @@ $logoutOpen = $router->dispatch(new Request('POST', '/admin/logout', [], ['_toke
 $adminAfterLogout = $router->dispatch(new Request('GET', '/admin', []));
 assertTrue($logoutOpen->status() === 302 && $adminAfterLogout->status() === 200, '18b. Sair não prende o professor fora: painel reabre direto');
 $mcEntry = $router->dispatch(new Request('GET', '/minha-consulta', []))->body();
-assertTrue(str_contains($mcEntry, 'Ver demonstração da área do cliente — sem código') && str_contains($mcEntry, '/minha-consulta/demonstracao'), '18c. Minha Consulta oferece demonstração em 1 clique');
-$demoClick = $router->dispatch(new Request('GET', '/minha-consulta/demonstracao', []));
+assertTrue(str_contains($mcEntry, 'Ver demonstração da área do cliente — sem código') && str_contains($mcEntry, 'method="POST"') && str_contains($mcEntry, '/minha-consulta/demonstracao"') && str_contains($mcEntry, 'name="_token"'), '18c. Minha Consulta oferece demonstração em 1 clique (POST+CSRF)');
+$demoClick = $router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
 $mcDemo = $router->dispatch(new Request('GET', '/minha-consulta', []))->body();
 assertTrue($demoClick->status() === 302 && str_contains($mcDemo, 'Clara Bittencourt') && str_contains($mcDemo, 'Quanto falta'), '18d. Um clique entra na consulta demo, sem código');
 $router->dispatch(new Request('POST', '/minha-consulta/sair', [], ['_token' => Csrf::token()]));
@@ -446,7 +446,7 @@ assertTrue($publicOk, '18e. Site público sem senha e sem preço público');
 
 
 // 19. Área do cliente +45%: as 10 funções novas
-$router->dispatch(new Request('GET', '/minha-consulta/demonstracao', []));
+$router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
 $mc45 = $router->dispatch(new Request('GET', '/minha-consulta', []))->body();
 assertTrue(
     str_contains($mc45, 'Plano de tratamento por etapas')
@@ -539,7 +539,7 @@ $anonApprove = $router->dispatch(new Request('POST', '/minha-consulta/checklist'
 $stillChecked = \App\Services\ClientPortalService::details((int) $demoId);
 assertTrue($anonApprove->status() === 302 && $stillChecked['checklist_done'] === count($allCheckIds), '19r. Sem sessão, nenhuma ação da área altera dados');
 // Demonstração segura: reentrar restaura a consulta fictícia cancelada
-$router->dispatch(new Request('GET', '/minha-consulta/demonstracao', []));
+$router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
 $restored = \App\Services\ClientPortalService::details((int) $demoId);
 assertTrue($restored['status'] === 'Confirmado', '19s. Reentrar na demonstração restaura a consulta fictícia');
 $router->dispatch(new Request('POST', '/minha-consulta/sair', [], ['_token' => Csrf::token()]));
@@ -615,7 +615,7 @@ $expId=\App\Models\Expense::create(['category_id'=>6,'description'=>'Audit despe
 $repFeb=\App\Services\FinancialService::reportData('2026-02-01','2026-02-28');
 assertTrue($repFeb['expenses_paid']>=77,'A18/A24. Despesa conta pela data de pagamento e filtros do relatório');
 // 19/20/21/22/23 minha consulta (demo restaurada acima)
-$router->dispatch(new Request('GET','/minha-consulta/demonstracao',[]));
+$router->dispatch(new Request('POST','/minha-consulta/demonstracao',[],['_token'=>Csrf::token()]));
 $ics=$router->dispatch(new Request('GET','/minha-consulta/calendario.ics',[]));
 assertTrue(str_contains($ics->body(),'BEGIN:VCALENDAR'),'A22. Arquivo ICS gerado');
 $detA=\App\Services\ClientPortalService::details((int)$demoId);
@@ -714,13 +714,85 @@ assertTrue($router->dispatch(new Request('GET','/',[]))->status()===200 && $rout
 // ===== Auditoria final: percurso de avaliação =====
 $_SERVER['SCRIPT_NAME']='/index.php';
 $adminBodyC = $router->dispatch(new Request('GET','/admin',[]))->body();
-$evalLinksC = ['href="/"','href="/agendamento"','href="/admin/solicitacoes"','href="/admin/agenda"','href="/admin/pacientes"','href="/admin/financeiro"','href="/minha-consulta/demonstracao"'];
+$evalLinksC = ['href="/"','href="/agendamento"','href="/admin/solicitacoes"','href="/admin/agenda"','href="/admin/pacientes"','href="/admin/financeiro"','action="/minha-consulta/demonstracao"'];
 $evalOkC = str_contains($adminBodyC,'Percurso de avaliação');
 foreach ($evalLinksC as $l) { $evalOkC = $evalOkC && str_contains($adminBodyC,$l); }
-assertTrue($evalOkC,'C1. Percurso de avaliação com 7 links reais incl. demonstração direta');
-$demoRespC = $router->dispatch(new Request('GET','/minha-consulta/demonstracao',[]));
+assertTrue($evalOkC,'C1. Percurso de avaliação com 6 links + demonstração direta via POST');
+$demoRespC = $router->dispatch(new Request('POST','/minha-consulta/demonstracao',[],['_token'=>Csrf::token()]));
 assertTrue($demoRespC->status()===302 && Session::get('client_request_id')!==null,'C2. Demonstração Minha Consulta abre em um clique (sessão demo)');
 $router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+
+
+// C3/C4. Nenhuma foto repetida em Especialidades (hero + 5 núcleos) nem no
+// catálogo de Procedimentos (21 protocolos + o criado neste teste).
+$specBodyC = $router->dispatch(new Request('GET', '/especialidades', []))->body();
+preg_match_all('#<img[^>]+src=\"[^\"]*/assets/img/([a-z0-9-]+\.jpg)#', $specBodyC, $specImgsC);
+$specImgsC = $specImgsC[1] ?? [];
+assertTrue(count($specImgsC) >= 6 && count($specImgsC) === count(array_unique($specImgsC)), 'C3. Especialidades sem foto repetida (hero + núcleos)');
+$procBodyC = $router->dispatch(new Request('GET', '/procedimentos', []))->body();
+preg_match_all('#procedure-card-image[^>]*><img src="[^"]*/assets/img/([a-z0-9-]+\.jpg)#', $procBodyC, $procImgsC);
+$procImgsC = $procImgsC[1] ?? [];
+assertTrue(count($procImgsC) >= 21 && count($procImgsC) === count(array_unique($procImgsC)), 'C4. Catálogo de protocolos sem foto repetida (' . count($procImgsC) . ' cards)');
+
+// ===== Auditoria 19/12: rota de demonstração POST+CSRF + pagamento idempotente =====
+$router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+$pdoD = Database::pdo();
+$snapDemo = static function () use ($pdoD, $demoId): array {
+    $r = $pdoD->prepare("SELECT ar.status AS req_status, a.status AS appt_status, a.appointment_date, a.start_time,
+        (SELECT COUNT(*) FROM client_treatment_steps WHERE request_id = ar.id) AS steps,
+        (SELECT COUNT(*) FROM client_documents WHERE request_id = ar.id) AS docs
+        FROM appointment_requests ar LEFT JOIN appointments a ON a.id = ar.appointment_id WHERE ar.id = ?");
+    $r->execute([(int) $demoId]);
+    return $r->fetch();
+};
+// Estado inicial distinto: consulta demo cancelada.
+\App\Services\ClientAreaService::cancel(\App\Services\ClientPortalService::details((int) $demoId));
+$beforeD = $snapDemo();
+$getDemo = $router->dispatch(new Request('GET', '/minha-consulta/demonstracao', []));
+assertTrue($getDemo->status() === 404 && $snapDemo() === $beforeD && Session::get('client_request_id') === null,
+    'D1. GET na demonstração não altera o banco nem abre sessão (404)');
+$postNoCsrf = $router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], []));
+$postBadCsrf = $router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => 'token-invalido']));
+assertTrue($snapDemo() === $beforeD && Session::get('client_request_id') === null,
+    'D2. POST sem CSRF ou com CSRF inválido é rejeitado sem alterar dados');
+$postDemo = $router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
+$afterPostD = $snapDemo();
+assertTrue($postDemo->status() === 302 && $afterPostD['req_status'] === 'approved' && $afterPostD['appt_status'] === 'confirmed'
+    && (int) Session::get('client_request_id') === (int) $demoId,
+    'D3. POST com CSRF válido restaura a demonstração e abre a sessão demo');
+$router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
+$afterRepeatD = $snapDemo();
+$apptCountD = (int) $pdoD->query("SELECT COUNT(*) FROM appointments a JOIN appointment_requests ar ON ar.appointment_id = a.id WHERE ar.id = " . (int) $demoId)->fetchColumn();
+assertTrue($afterRepeatD['appt_status'] === 'confirmed' && $afterRepeatD['steps'] === $afterPostD['steps']
+    && $afterRepeatD['docs'] === $afterPostD['docs'] && $apptCountD === 1,
+    'D4. POST repetido não corrompe nem duplica a demonstração');
+// Rollback: falha forçada no meio da restauração desfaz tudo.
+$router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+\App\Services\ClientAreaService::cancel(\App\Services\ClientPortalService::details((int) $demoId));
+$beforeFailD = $snapDemo();
+$pdoD->exec("CREATE TRIGGER test_abort_demo BEFORE UPDATE ON appointments BEGIN SELECT RAISE(ABORT, 'falha forcada teste'); END");
+$failDemo = $router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
+$pdoD->exec('DROP TRIGGER test_abort_demo');
+assertTrue($failDemo->status() === 302 && $snapDemo() === $beforeFailD && Session::get('client_request_id') === null,
+    'D5. Falha na restauração faz rollback: nada fica parcialmente alterado');
+$router->dispatch(new Request('POST', '/minha-consulta/demonstracao', [], ['_token' => Csrf::token()]));
+assertTrue($snapDemo()['appt_status'] === 'confirmed', 'D6. Após a falha, POST válido restaura normalmente');
+$router->dispatch(new Request('POST','/minha-consulta/sair',[],['_token'=>Csrf::token()]));
+// Pagamento idempotente: mesmo formulário reenviado não duplica.
+$contractD = \App\Services\FinancialService::createContract([
+    'patient_id' => 3, 'category_id' => 1, 'description' => 'Contrato idempotência QA',
+    'contracted_amount' => 500, 'installments_count' => 2, 'contract_date' => '2026-02-01',
+    'payment_method_planned' => 'pix',
+]);
+$payKeyD = 'qa-idempotencia-20261219';
+$pay1D = \App\Services\FinancialService::recordPayment($contractD, 100, '2026-02-02', 'pix', null, '', $payKeyD);
+$pay2D = \App\Services\FinancialService::recordPayment($contractD, 100, '2026-02-02', 'pix', null, '', $payKeyD);
+$payCountD = (int) $pdoD->query("SELECT COUNT(*) FROM payments WHERE contract_id = " . (int) $contractD)->fetchColumn();
+assertTrue($pay1D['ok'] && $pay2D['ok'] && !empty($pay2D['duplicate']) && $pay1D['payment_id'] === $pay2D['payment_id'] && $payCountD === 1,
+    'D7. Reenvio do mesmo pagamento (idempotência) não duplica o lançamento');
+$pay3D = \App\Services\FinancialService::recordPayment($contractD, 100, '2026-02-02', 'pix', null, '', 'qa-idempotencia-outra-chave');
+assertTrue($pay3D['ok'] && empty($pay3D['duplicate']), 'D8. Pagamento novo com outra chave é registrado normalmente');
+
 
 Database::resetConnection();
 @unlink($testDb);

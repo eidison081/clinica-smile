@@ -173,7 +173,9 @@ final class FinancialController
                 (string) $data['payment_date'],
                 (string) $data['payment_method'],
                 $installmentId,
-                (string) ($data['notes'] ?? '')
+                (string) ($data['notes'] ?? ''),
+                isset($data['idempotency_key']) && (string) $data['idempotency_key'] !== ''
+                    ? (string) $data['idempotency_key'] : null
             );
         } catch (\Throwable) {
             Session::flash('error', 'Não foi possível registrar o pagamento. Tente novamente.');
@@ -185,7 +187,9 @@ final class FinancialController
             return Response::redirect('/admin/financeiro');
         }
 
-        Session::flash('success', 'Pagamento registrado! Saldo do contrato e caixa atualizados.');
+        Session::flash('success', !empty($res['duplicate'])
+            ? 'Este pagamento já havia sido registrado; nenhum valor foi duplicado.'
+            : 'Pagamento registrado! Saldo do contrato e caixa atualizados.');
         return Response::redirect('/admin/financeiro');
     }
 

@@ -188,7 +188,8 @@ final class FinancialService
         string $paymentDate,
         string $paymentMethod,
         ?int $installmentId = null,
-        string $notes = ''
+        string $notes = '',
+        ?string $idempotencyKey = null
     ): array {
         $amountCents = self::toCents($amount);
         if ($amountCents <= 0) {
@@ -203,10 +204,13 @@ final class FinancialService
         if ($installmentId !== null && $installmentId <= 0) {
             return ['ok' => false, 'error' => 'A parcela informada não pertence a este contrato.'];
         }
+        if ($idempotencyKey !== null && !preg_match('/^[A-Za-z0-9-]{16,64}$/', $idempotencyKey)) {
+            return ['ok' => false, 'error' => 'Chave de idempotência do pagamento inválida. Recarregue a página e tente novamente.'];
+        }
 
         // Saldo conferido dentro da transação, com o contrato travado:
         // nada é validado com leitura feita antes da trava.
-        return self::withTransaction(static function () use ($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes): array {
+        return self::withTransaction(static function () use ($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes, $idempotencyKey): array {
             $pdo = Database::pdo();
             $stmt = $pdo->prepare('SELECT id, contracted_amount, status FROM revenue_contracts WHERE id = ?' . self::lockClause());
             $stmt->execute([$contractId]);
@@ -216,6 +220,20 @@ final class FinancialService
             }
             if ($contract['status'] === 'cancelled') {
                 return ['ok' => false, 'error' => 'Não é possível registrar pagamento em contrato cancelado.'];
+            }
+
+            // Reenvio do mesmo formulário: devolve o pagamento já gravado
+            // sem lançar de novo (índice único é a trava final).
+            if ($idempotencyKey !== null) {
+                $dupStmt = $pdo->prepare('SELECT id, contract_id FROM payments WHERE idempotency_key = ?' . self::lockClause());
+                $dupStmt->execute([$idempotencyKey]);
+                $existing = $dupStmt->fetch();
+                if ($existing) {
+                    if ((int) $existing['contract_id'] !== $contractId) {
+                        return ['ok' => false, 'error' => 'Este formulário já foi enviado para outro contrato. Recarregue a página e tente novamente.'];
+                    }
+                    return ['ok' => true, 'payment_id' => (int) $existing['id'], 'duplicate' => true];
+                }
             }
 
             if ($installmentId !== null) {
@@ -236,7 +254,7 @@ final class FinancialService
                 ];
             }
 
-            $paymentId = self::applyPaymentInternal($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes);
+            $paymentId = self::applyPaymentInternal($contractId, $amountCents, $paymentDate, $paymentMethod, $installmentId, $notes, $idempotencyKey);
             return ['ok' => true, 'payment_id' => $paymentId];
         });
     }
@@ -252,7 +270,8 @@ final class FinancialService
         string $paymentDate,
         string $paymentMethod,
         ?int $installmentId,
-        string $notes
+        string $notes,
+        ?string $idempotencyKey = null
     ): int {
         $pdo = Database::pdo();
 
@@ -300,7 +319,8 @@ final class FinancialService
             self::fromCents($amountCents),
             $paymentDate,
             $paymentMethod,
-            $notes
+            $notes,
+            $idempotencyKey
         );
 
         // Distribui em centavos, começando pela parcela escolhida (se

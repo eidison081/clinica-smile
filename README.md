@@ -10,8 +10,7 @@ Plataforma web completa em **PHP 8.2+ (MVC + PDO)** composta por **Site Instituc
 **Roteiro rápido do avaliador:** abra o site → solicite um agendamento e
 guarde o código → no painel (sem senha, demonstração) siga o **Percurso de
 avaliação** no dashboard: solicitações → agenda → pacientes → financeiro e
-caixa → Minha Consulta em demonstração direta
-(`/minha-consulta/demonstracao`).
+caixa → Minha Consulta em demonstração direta (botão POST com CSRF).
 
 ---
 
@@ -68,7 +67,7 @@ clinica-smile/
    - Agendamento Público: `http://127.0.0.1:8080/agendamento`
    - Painel Smile Management (abre direto, sem senha, com o comando acima): `http://127.0.0.1:8080/admin`
    - Área do cliente Minha Consulta: `http://127.0.0.1:8080/minha-consulta`
-   - Demonstração da área do cliente em 1 clique, sem código: `http://127.0.0.1:8080/minha-consulta/demonstracao`
+   - Demonstração da área do cliente em 1 clique, sem código: botão em `http://127.0.0.1:8080/minha-consulta` (o botão envia `POST /minha-consulta/demonstracao` com CSRF; abrir a rota por GET não entra nem altera dados)
 
 ## Acesso sem senha para avaliação
 
@@ -80,7 +79,7 @@ clinica-smile/
   solicitações, finanças e caixa). `/admin/login` apenas redireciona para
   `/admin`; sair do painel não bloqueia o retorno.
 - Minha Consulta: o botão **“Ver demonstração da área do cliente — sem
-  código”** (ou a rota `/minha-consulta/demonstracao`) entra direto na
+  código”** entra direto na
   consulta fictícia de Clara Bittencourt. O fluxo real do cliente, com
   código de acompanhamento + telefone/e-mail, continua disponível abaixo
   do botão.
@@ -223,3 +222,25 @@ php tests/run_tests.php
   esta versão no hosting da demo, garanta `DEMO_OPEN_ACCESS=true` no
   `.env` de lá antes de extrair o ZIP, senão o painel passa a pedir
   login (comportamento seguro por padrão).
+
+### Auditoria demo POST + pagamento idempotente (19/12/2026)
+
+- **Rota de demonstração sem escrita por GET**: entrar na demonstração
+  restaura a consulta fictícia (escrita no banco), então
+  `/minha-consulta/demonstracao` aceita somente **POST com CSRF**
+  (validado pelo Router). Os botões da Minha Consulta e do Percurso de
+  avaliação enviam o formulário em 1 clique, sem código e sem senha;
+  GET na rota retorna 404 e não altera nada. A restauração continua
+  transacional (rollback em falha) e repetível sem duplicar dados.
+- **Pagamento idempotente**: o modal de recebimento gera uma chave de
+  idempotência por abertura (migration `006_payments_idempotency_key`,
+  SQLite e MySQL, índice único quando presente). Reenvio do mesmo
+  formulário (duplo clique/refresh/retry) devolve o pagamento já
+  gravado, sem duplicar lançamento nem saldo.
+- Resultado real desta rodada: `php tests/run_tests.php` **143/143**
+  (8 testes novos: GET sem alteração, POST sem/com CSRF inválido
+  rejeitado, POST válido, repetição segura, rollback forçado,
+  recuperação após falha e idempotência de pagamento). Sintaxe PHP de
+  todos os arquivos OK. MySQL não reexecutado nesta rodada (migration
+  006 MySQL com guarda de `information_schema`, a conferir na próxima
+  publicação). **Sem deploy nesta rodada.**

@@ -31,7 +31,10 @@ return static function (Router $router): void {
 
     // Área do cliente: código de acompanhamento + telefone/e-mail
     $router->get('/minha-consulta', [ClientController::class, 'show']);
-    $router->get('/minha-consulta/demonstracao', [ClientController::class, 'demo']);
+    // POST (não GET): entrar na demonstração restaura dados fictícios
+    // (escrita), então exige método POST + CSRF do Router. Um clique
+    // no botão do formulário mantém a entrada em 1 clique.
+    $router->post('/minha-consulta/demonstracao', [ClientController::class, 'demo']);
     $router->post('/minha-consulta', [ClientController::class, 'login']);
     $router->post('/minha-consulta/sair', [ClientController::class, 'logout']);
     $router->get('/minha-consulta/calendario.ics', [ClientController::class, 'calendar']);

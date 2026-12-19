@@ -145,9 +145,9 @@ body,.admin-body{background:#F7F3EE;color:#22201D;font-family:var(--font-sans)}
 /* ===== Percurso de avaliação (auditoria final) ===== */
 .eval-path{margin-bottom:1rem}
 .eval-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.55rem}
-.eval-steps a{display:flex;align-items:center;gap:.55rem;min-height:44px;padding:.55rem .7rem;border:1px solid var(--border-dark,rgba(17,16,14,.12));border-radius:10px;font-size:.86rem;font-weight:600;color:#2B1618;background:rgba(255,255,255,.55)}
-.eval-steps a:hover{border-color:#A67C47}
-.eval-steps a:focus-visible{outline:2px solid #A67C47;outline-offset:2px}
+.eval-steps a,.eval-steps button{width:100%;text-align:left;cursor:pointer;font:inherit;display:flex;align-items:center;gap:.55rem;min-height:44px;padding:.55rem .7rem;border:1px solid var(--border-dark,rgba(17,16,14,.12));border-radius:10px;font-size:.86rem;font-weight:600;color:#2B1618;background:rgba(255,255,255,.55)}
+.eval-steps a:hover,.eval-steps button:hover{border-color:#A67C47}
+.eval-steps a:focus-visible,.eval-steps button:focus-visible{outline:2px solid #A67C47;outline-offset:2px}
 .eval-steps span{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 24px;border-radius:50%;background:#2B1618;color:#F5F0E7;font-size:.78rem}
 @media(max-width:430px){.eval-steps{grid-template-columns:1fr 1fr}.eval-steps li:last-child{grid-column:1/-1}}
 table.sr-only{width:1px!important;table-layout:fixed}
@@ -156,6 +156,6 @@ table.sr-only th,table.sr-only td{overflow:hidden;white-space:nowrap}
 /* Polimento 19/12: foco e toque no painel */
 .admin-skip-link{position:absolute;left:1rem;top:-4rem;z-index:300;background:#2B1618;color:#F5F0E7;padding:.7rem 1rem;font-weight:700;border-radius:0 0 10px 10px}
 .admin-skip-link:focus{top:0}
-.admin-nav a,.eval-steps a{-webkit-tap-highlight-color:transparent}
-@media(hover:hover) and (prefers-reduced-motion:no-preference){.eval-steps a{transition:transform .18s ease,border-color .18s ease,background-color .18s ease}.eval-steps a:hover{transform:translateY(-2px)}}
+.admin-nav a,.eval-steps a,.eval-steps button{-webkit-tap-highlight-color:transparent}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.eval-steps a,.eval-steps button{transition:transform .18s ease,border-color .18s ease,background-color .18s ease}.eval-steps a:hover{transform:translateY(-2px)}}
 .admin-content :focus-visible{outline:3px solid #A67C47;outline-offset:3px}

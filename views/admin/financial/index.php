@@ -295,6 +295,7 @@
         </p>
         <form id="payment-form" method="POST" action="">
             <?= csrf_field() ?>
+            <input type="hidden" name="idempotency_key" id="pay-idempotency-key" value="">
             <div class="form-grid-2">
                 <div class="field-group">
                     <label>Valor Efetivamente Recebido (R$)</label>

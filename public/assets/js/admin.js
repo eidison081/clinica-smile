@@ -142,6 +142,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const info = document.getElementById('reschedule-info');
             if (!form) return;
             form.action = btn.getAttribute('data-action');
+            // Chave nova a cada abertura do modal: reenvio do mesmo
+            // formulário não duplica; pagamento novo gera outra chave.
+            const keyInput = document.getElementById('pay-idempotency-key');
+            if (keyInput) {
+                keyInput.value = (window.crypto && crypto.randomUUID)
+                    ? crypto.randomUUID()
+                    : 'pay-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+            }
+            const submitBtn = form.querySelector('[type="submit"]');
+            if (submitBtn) submitBtn.disabled = false;
             document.getElementById('reschedule-date').value = btn.getAttribute('data-date') || '';
             document.getElementById('reschedule-time').value = btn.getAttribute('data-time') || '';
             const profSel = document.getElementById('reschedule-prof');
@@ -167,6 +177,14 @@ document.addEventListener('DOMContentLoaded', () => {
             openModal('modal-payment');
         });
     });
+
+    const paymentForm = document.getElementById('payment-form');
+    if (paymentForm) {
+        paymentForm.addEventListener('submit', () => {
+            const b = paymentForm.querySelector('[type="submit"]');
+            if (b) b.disabled = true;
+        });
+    }
 
     // Prefill Patient Edit Modal
     document.querySelectorAll('[data-edit-patient]').forEach((btn) => {

@@ -23,9 +23,10 @@ $procPhotoBySlug = [
     'avaliacao-odontologica'=>'proc-avaliacao.jpg','limpeza'=>'proc-limpeza.jpg','restauracoes'=>'proc-carie.jpg',
     'extracao-dentaria'=>'proc-extracao.jpg','alinhadores'=>'proc-alinhadores.jpg','aparelho-fixo'=>'proc-aparelho.jpg',
     'lentes-dentais'=>'sorriso-detalhe.jpg','facetas'=>'proc-facetas.jpg','clareamento'=>'proc-clareamento.jpg',
-    'implantes'=>'proc-implante.jpg','harmonizacao-facial'=>'proc-botox.jpg','toxina-botulinica-botox'=>'proc-botox.jpg',
+    'implantes'=>'proc-implante.jpg','harmonizacao-facial'=>'antes-depois-depois.jpg','toxina-botulinica-botox'=>'proc-botox.jpg',
 ];
-$procPhotos = ['proc-avaliacao.jpg','proc-limpeza.jpg','proc-clareamento.jpg','proc-facetas.jpg','proc-aparelho.jpg','proc-implante.jpg'];
+$procPhotos = ['gallery-01.jpg','gallery-05.jpg','og-share.jpg','sobre-ambiente.jpg','gallery-03.jpg','gallery-06.jpg'];
+$usedFeaturedPhotos = [];
 // Dimensões reais dos arquivos (sorriso-detalhe é quadrado, os proc-* são 3:2)
 $procDims = ['sorriso-detalhe.jpg'=>[1600,1600]];
 // Grade editorial de procedimentos: IDs reais do banco demo/seed
@@ -141,7 +142,15 @@ $photoGrid = [
     <div class="proc-grid">
       <?php foreach (array_slice($featuredProcedures, 0, 6) as $i => $proc): ?>
       <article class="proc-card reveal">
-        <?php $procFile = $procPhotoBySlug[$proc['slug'] ?? ''] ?? $procPhotos[$i % count($procPhotos)]; [$pw, $ph] = $procDims[$procFile] ?? [1200, 800]; ?><div class="proc-card-img"><img src="<?= asset('img/' . $procFile) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="<?= $pw ?>" height="<?= $ph ?>" loading="lazy" decoding="async"></div>
+        <?php
+        $procFile = $procPhotoBySlug[$proc['slug'] ?? ''] ?? null;
+        if ($procFile === null || isset($usedFeaturedPhotos[$procFile])) {
+            $procFile = null;
+            foreach ($procPhotos as $candidate) { if (!isset($usedFeaturedPhotos[$candidate])) { $procFile = $candidate; break; } }
+            $procFile ??= 'gallery-01.jpg';
+        }
+        $usedFeaturedPhotos[$procFile] = true;
+        [$pw, $ph] = $procDims[$procFile] ?? [1200, 800]; ?><div class="proc-card-img"><img src="<?= asset('img/' . $procFile) ?>" alt="Imagem ilustrativa de <?= e(str_lower($proc['name'])) ?>" width="<?= $pw ?>" height="<?= $ph ?>" loading="lazy" decoding="async"></div>
         <div class="proc-card-body">
           <span class="eyebrow"><?= e($proc['category_name'] ?? 'Protocolo Smile') ?></span>
           <h3><?= e($proc['name']) ?></h3>
