@@ -31,6 +31,7 @@ $unreadMessagesCount = (int) $unreadMessagesCount;
     <link rel="stylesheet" href="<?= asset('css/admin-elevation.css') ?>">
 </head>
 <body class="admin-body">
+    <a class="admin-skip-link" href="#conteudo-admin">Pular para o conteúdo do painel</a>
     <div class="demo-ribbon">
         <?= e(app_config('demo_notice')) ?>
     </div>
@@ -109,7 +110,7 @@ $unreadMessagesCount = (int) $unreadMessagesCount;
                 </div>
             </header>
 
-            <main class="admin-content">
+            <main class="admin-content" id="conteudo-admin" tabindex="-1">
                 <?= View::partial('flash') ?>
                 <?php if ($demoOpenAccess): ?><div class="readonly-banner" role="status"><strong>Ambiente demonstrativo — acesso liberado para avaliação, dados fictícios.</strong> Painel aberto sem senha, com acesso total para analisar agenda, pacientes, finanças e caixa.</div><?php elseif ($isEvaluator): ?><div class="readonly-banner" role="status">Você está no perfil <strong>Avaliador</strong>: pode navegar por agenda, pacientes e fluxo de caixa, mas nenhuma alteração é permitida.</div><?php endif; ?>
                 <?= $content ?>

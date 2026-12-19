@@ -361,3 +361,19 @@ img{max-width:100%}
 @media(prefers-reduced-motion:reduce){
   .team-card,.reveal,.cascade-item{transition:none!important;animation:none!important}
 }
+
+/* Polimento 19/12: microinterações e leitura, identidade preservada */
+::selection{background:#7A2436;color:#F5F0E7}
+html{scroll-padding-top:96px}
+:where(h1,h2,h3){text-wrap:balance}
+:where(p,li){overflow-wrap:break-word}
+:where(a,button,.btn,.filter-pill,.slot-btn){-webkit-tap-highlight-color:transparent}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  :where(.btn,button,.filter-pill){transition:transform .18s ease,box-shadow .18s ease,background-color .18s ease,color .18s ease}
+  :where(.btn,button):hover{transform:translateY(-1px)}
+  :where(.procedure-card,.team-card,.specialty-card){transition:transform .25s ease,box-shadow .25s ease}
+  :where(.procedure-card,.team-card,.specialty-card):hover{transform:translateY(-3px);box-shadow:0 18px 42px rgba(43,22,24,.13)}
+}
+:where(a,button,.btn):active{transform:translateY(0) scale(.985)}
+:focus-visible{outline:3px solid #A67C47;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){:where(a,button,.btn){transition:none!important}}
