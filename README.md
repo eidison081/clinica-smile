@@ -4,6 +4,15 @@ Plataforma web completa em **PHP 8.2+ (MVC + PDO)** composta por **Site Instituc
 
 > **AMBIENTE DEMONSTRATIVO — TODOS OS DADOS SÃO FICTÍCIOS.**
 
+**Site publicado:** https://clinica-smile.infinityfreeapp.com/
+**Repositório:** https://github.com/eidison081/clinica-smile
+
+**Roteiro rápido do avaliador:** abra o site → solicite um agendamento e
+guarde o código → no painel (sem senha, demonstração) siga o **Percurso de
+avaliação** no dashboard: solicitações → agenda → pacientes → financeiro e
+caixa → Minha Consulta em demonstração direta
+(`/minha-consulta/demonstracao`).
+
 ---
 
 ## 1. Arquitetura e Organização
